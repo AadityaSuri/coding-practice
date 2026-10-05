@@ -57,7 +57,7 @@ Problem screen:
 | `←` / `→` (or `[` / `]`) | previous / next tab in the current pane, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
-The key bar at the bottom groups the keys (run, debug, help, view, other) and wraps onto extra lines when the window is narrow, so every key is always visible (and clickable). The status bar shows your level track (`✓ Lv1 ─ ▸ Lv2 ─ ○ Lv3`; click a level to open it) and, after a run that raised, where the error happened. The pane you're working in has the highlighted tab. On the home screen, the highlighted problem's levels, results and last activity are shown under the list.
+The problem screen has no key bar: `?` (also clickable in the status bar) lists every key. To bring the bar back, set `{"key_bar": true}` in `.tui_settings.json`. The status bar shows your level track (`✓ Lv1 ─ ▸ Lv2 ─ ○ Lv3`; click a level to open it) and, after a run that raised, where the error happened. The pane you're working in has the highlighted tab. On the home screen, the highlighted problem's levels, results and last activity are shown under the list.
 
 When a test fails, Run shows that test's own `print()` output (up to 60 lines; also when it timed out or crashed), and the traceback frames inside your code.
 

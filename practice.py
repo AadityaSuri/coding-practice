@@ -1234,7 +1234,8 @@ class ProblemScreen(Screen):
         self.node_widgets = {}
         with Container(id="panes"):
             yield from self.compose_node(self.pane_tree, ())
-        yield KeyBar(hide=() if self.meta.get("clarify") else ("ask",), id="keybar")
+        if load_settings().get("key_bar"):       # off by default; ? lists every key
+            yield KeyBar(hide=() if self.meta.get("clarify") else ("ask",), id="keybar")
 
     def compose_node(self, node, path):
         if panes.is_leaf(node):
@@ -1764,7 +1765,8 @@ class ProblemScreen(Screen):
 
     # ---- refreshers
     def refresh_theme(self):
-        self.query_one(KeyBar).refresh_keys()
+        for bar in self.query(KeyBar):
+            bar.refresh_keys()
         self.refresh_tests()
         self.update_status()
         self.refresh_solution()
@@ -1804,6 +1806,8 @@ class ProblemScreen(Screen):
             steps.append(f"[@click=screen.view_level({lv})][{style}]{label}[/][/]" if lv <= self.unlocked()
                          else f"[{style}]{label}[/]")
         line2 = f" [{FAINT}]─[/] ".join(steps)
+        if not self.query(KeyBar):
+            line2 += f"    [@click=screen.help][b {C2}]?[/] [{DIM}]keys[/][/]"
         if self.sel_level:
             line2 += f"    [{DIM}]viewing Lv{self.sel_level}: T z u act on it[/]"
         if self.error_at:
