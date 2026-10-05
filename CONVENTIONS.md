@@ -37,7 +37,9 @@ If solving the problem requires a concept that a strong generalist engineer woul
 
 1. Sync: `git pull --rebase origin main`.
 2. **Reviews** (before generating): for every problem with `levels_passed == levels_total` in `progress.json`, whose `solution.py` differs from `_ref/starter.py`, and which has no `REVIEW.md` yet, write `REVIEW.md` in its folder (at most 2 per run, oldest first). See "Code review" below. Commit them with message `Review <id>`.
-3. Spec: `python pick_next.py --explain`. Use its `theme`, `tier`, `format`, `core_skill`, `variant_of` and `callback_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
+3. Spec: `python pick_next.py --explain`.
+   - If it prints `"action": "nudge"`, an earlier problem is still unsolved, and **no new problem is generated** this run. Skip steps 4-11: push any reviews from step 2 and nothing else. The final reply is a nudge (see "Nudges" below).
+   - Otherwise (`"action": "generate"`), use its `theme`, `tier`, `format`, `core_skill`, `variant_of` and `callback_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
 4. Research (best effort, about 5 minutes; skip if web search is unavailable): run 2-4 web searches for practical, low-level-design, machine-coding or multi-level ("progressive") interview questions, OA write-ups or engineering blog posts related to the theme or core skill. Rotate sources: big tech, AI labs, fintech, infra and observability companies, trading firms, startups, interview prep sites, real system internals (Redis, Kafka, Postgres, Linux, vLLM, git, Lucene). Prefer companies and topics not already cited in `IDEAS.md`. Append 3-6 new seeds to `IDEAS.md` in its format, skipping duplicates.
 5. Design: pick or combine seeds that fit the spec (or invent a scenario), then make it your own as described above. Mark any seed you drew on with `(used: <id>)`. Decide whether it needs `THEORY.md`.
 6. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different mechanism from all of them. Avoid `avoid_skills` other than the core skill. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
@@ -47,7 +49,17 @@ If solving the problem requires a concept that a strong generalist engineer woul
 10. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing but reviews and IDEAS.md seeds, and end with a failure summary containing the validator output.
 11. Commit `problems/<id>/` and `IDEAS.md` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
 12. Never modify `progress.json`, the tooling, or existing problems — except adding `REVIEW.md` files in step 2.
-13. Final reply (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, validation result, and which problems got a REVIEW.md. No hints about the solution.
+13. Final reply for a generated problem (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, validation result, and which problems got a REVIEW.md. No hints about the solution.
+
+## Nudges
+
+When the spec says `"action": "nudge"`, the final reply (it becomes the push/email notification) is a short, direct reminder, not a problem announcement:
+
+- First line: the problem's title and where they are (`status`: not started, or which level), plus how long it has been waiting (`days_waiting`). If `missed_slots` > 0, say that many new problems have been held back.
+- One sentence on why it's worth finishing, specific to that problem: what the next level adds or what skill it builds. No spoilers or hints about the solution.
+- If a REVIEW.md was written this run, mention it.
+- The command to resume: `python practice.py` (or `python runner.py <folder>`), and that a broken problem can be marked with `b` in the TUI or `runner.py <folder> --bad "reason"` to unblock.
+- Plain tone. No guilt-tripping, no exclamation marks, no "Don't forget!". Vary the wording between runs.
 
 ## Code review (`REVIEW.md`)
 

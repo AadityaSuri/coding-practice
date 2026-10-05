@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parent
 PROBLEMS = ROOT / "problems"
 
 # Keep in sync with the scheduled task (local time): Mon/Wed/Sat at 12:53.
-SCHEDULE_DAYS = (0, 2, 5)          # Monday=0 ... Sunday=6
+SCHEDULE_DAYS = pick_next.SCHEDULE_DAYS   # Monday=0 ... Sunday=6
 SCHEDULE_TIME = (12, 53)
 SKIPPED_DATES = {"2026-10-05"}     # one-off skips
 
@@ -279,8 +279,14 @@ class HomeScreen(Screen):
             f"  levels passed: {levels_done}   full test runs: {attempts}",
             "",
             "[b]Next problem[/b]",
-            f"  {nxt:%a %b %d, %H:%M}" if nxt else "  (schedule unknown)",
         ]
+        pend = pick_next.pending_problems(dict((m["id"], m) for _, m in problems), progress)
+        if pick_next.REQUIRE_SOLVED_BEFORE_NEW and pend:
+            m, r = pend[0]
+            lines.append(f"  [yellow]on hold[/yellow] until you solve [b]{escape(m['title'])}[/b]")
+            lines.append(f"  (or mark it bad with b). Next check: {nxt:%a %b %d, %H:%M}" if nxt else "")
+        else:
+            lines.append(f"  {nxt:%a %b %d, %H:%M}" if nxt else "  (schedule unknown)")
         weights, stats = pick_next.theme_weights(records, now, set())
         seen = sorted(((m, t, n) for t, (n, m) in stats.items() if n), key=lambda x: x[0])
         if seen:

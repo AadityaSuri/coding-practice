@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Decide the spec for the next problem from your history in progress.json.
 
-Prints JSON: theme, tier, format, core_skill, variant_of/callback_of, reason, avoid_skills. It never picks problem
+Prints JSON with "action": "generate" (theme, tier, format, core_skill, variant_of/callback_of,
+reason, avoid_skills) or "action": "nudge" when an earlier problem is still unsolved
+(REQUIRE_SOLVED_BEFORE_NEW): then no new problem is generated. It never picks problem
 text: the scheduled run writes a brand-new problem for the spec.
 
 Usage:
@@ -18,7 +20,7 @@ Difficulty (a global tier, 1-5, starts at 1):
   * STRETCH_SHARE of picks are one tier above the current one.
   * TIER_CAPS keeps the first months easy-medium: at most tier 2 until 2026-11-05,
     at most tier 3 until 2026-12-05 (ramping and stretches stop at the cap).
-  Score of a problem = levels passed / levels total.
+  Score of a problem = levels passed within RESOLVE_DAYS of your first run / levels total.
   Only problems you've run count. A problem counts once it's fully passed or
   RESOLVE_DAYS old; unrun problems and problems marked bad are ignored.
 
@@ -180,6 +182,12 @@ NOVELTY_BONUS = 1.0
 RECENT_PENALTY = 0.2
 RECENT_N = 3
 
+# Gate: no new problem until every earlier problem is fully solved (or marked bad with
+# `runner.py --bad`). Until then pick() returns {"action": "nudge", ...} and the scheduled
+# run sends a reminder instead of generating.
+REQUIRE_SOLVED_BEFORE_NEW = True
+SCHEDULE_DAYS = (0, 2, 5)      # Mon/Wed/Sat, matching the scheduled task (used for nudge counts)
+
 # Problem formats. "build" is the default: write the system from a stub.
 #   bug-squash: solution.py is a working-looking implementation with planted bugs.
 #   extend:     solution.py is a few hundred lines of existing code covering the first levels; add features.
@@ -210,9 +218,20 @@ def load_metas():
 
 
 def score(rec):
-    """Fraction of the levels you had to do yourself (pre-written levels in extend/callback don't count)."""
+    """Fraction of your levels passed within RESOLVE_DAYS of your first run.
+
+    Every problem gets solved eventually (new problems wait until it is), so the signal is how
+    quickly it went. Pre-written levels in extend/callback problems don't count.
+    """
     pre = rec.get("prefilled", 0)
-    return max(0, rec["levels_passed"] - pre) / max(1, rec["levels_total"] - pre)
+    total = max(1, rec["levels_total"] - pre)
+    ts = rec.get("level_pass_ts") or {}
+    if not ts:
+        return max(0, rec["levels_passed"] - pre) / total
+    deadline = rec["first_run_ts"] + RESOLVE_DAYS * 86400
+    in_time = sum(1 for lv in range(pre + 1, rec["levels_total"] + 1)
+                  if str(lv) in ts and ts[str(lv)] <= deadline)
+    return in_time / total
 
 
 def resolved(rec, now):
@@ -300,10 +319,56 @@ def theme_weights(records, now, recent_themes):
     return weights, stats
 
 
+def pending_problems(metas, progress):
+    """Problems that block new generation: not marked bad and not fully solved, oldest first."""
+    out = []
+    for pid in sorted(metas):
+        m, r = metas[pid], progress.get(pid)
+        if r and r.get("bad"):
+            continue
+        if r and r["levels_passed"] >= m["levels"]:
+            continue
+        out.append((m, r))
+    return out
+
+
+def missed_slots(since, until):
+    """Scheduled generation days after `since` up to and including `until` (ISO dates)."""
+    import datetime
+    d, end, n = datetime.date.fromisoformat(since), datetime.date.fromisoformat(until), 0
+    while d < end:
+        d += datetime.timedelta(days=1)
+        n += d.weekday() in SCHEDULE_DAYS
+    return n
+
+
+def nudge_spec(pend):
+    m, r = pend[0]
+    if not r or r["attempts"] == 0:
+        status = "not started"
+    else:
+        cur = min(max(r["levels_passed"], m.get("prefilled_levels", 0)) + 1, m["levels"])
+        status = f"on level {cur} of {m['levels']} ({r['attempts']} test runs so far)"
+    t = today()
+    return {
+        "action": "nudge",
+        "problem": m["id"], "title": m["title"], "folder": f"problems/{m['id']}",
+        "theme": m["theme"], "status": status,
+        "days_waiting": days_between(m["created"], t),
+        "missed_slots": missed_slots(m["created"], t),
+        "also_pending": [x[0]["id"] for x in pend[1:]],
+        "reason": "new problems wait until every earlier problem is solved or marked bad",
+    }
+
+
 def pick(rng, explain=False):
     now = int(time.time())
     progress = load_progress()
     metas = load_metas()
+    if REQUIRE_SOLVED_BEFORE_NEW:
+        pend = pending_problems(metas, progress)
+        if pend:
+            return nudge_spec(pend), f"blocked: {len(pend)} unsolved problem(s), oldest {pend[0][0]['id']}"
     records = [r for r in progress.values() if not r.get("bad") and r["attempts"] >= 1]
     ordered = sorted(metas)
     recent = ordered[-RECENT_N:]
@@ -361,6 +426,7 @@ def pick(rng, explain=False):
         spec["reason"] += f"; capped at tier {cap} until the early-months ceiling lifts"
     if explain and cap < MAX_TIER:
         out_lines.insert(1, f"  early-months ceiling: tier <= {cap} today ({TIER_CAPS})")
+    spec["action"] = "generate"
     spec["theme_brief"] = THEMES[spec["theme"]]
     spec["core_skill"], skill_lines = pick_skill(rng, records, metas, ordered, spec["tier"], now)
     if explain:

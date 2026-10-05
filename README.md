@@ -62,8 +62,12 @@ Every problem ends with `followups.md`: ungraded design questions (scaling, fail
 
 After you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming, Python idioms, feedback on your follow-up answers, and one thing to practise next.
 
+## One problem at a time
+
+A new problem is only generated once every earlier problem is fully solved (or marked broken with `b` in the TUI / `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Push your progress after solving (`p` in the TUI), or the next run won't see it.
+
 ## Difficulty and selection
 
-Difficulty is a global tier from 1 to 5, starting at 1. After a randomized gap of 3-5 problems, it steps up if you passed at least 60% of levels over that stretch; two weak problems in a row step it down. For the first two months it is capped: at most tier 2 (easy-medium) until Nov 5, at most tier 3 (medium) until Dec 5. About 1 in 10 problems is a stretch one tier up (within the cap), and problems you struggled with come back as variants after a week. Efficiency matters on the upper levels of each problem: the large tests there are sized so a naive approach times out. `python pick_next.py --explain` shows the current state; the policy is documented at the top of `pick_next.py`. Generation rules are in `CONVENTIONS.md`.
+Difficulty is a global tier from 1 to 5, starting at 1. After a randomized gap of 3-5 problems, it steps up if, over that stretch, you passed at least 60% of levels within 4 days of starting each problem; two weak problems in a row step it down. For the first two months it is capped: at most tier 2 (easy-medium) until Nov 5, at most tier 3 (medium) until Dec 5. About 1 in 10 problems is a stretch one tier up (within the cap), and problems you struggled with come back as variants after a week. Efficiency matters on the upper levels of each problem: the large tests there are sized so a naive approach times out. `python pick_next.py --explain` shows the current state; the policy is documented at the top of `pick_next.py`. Generation rules are in `CONVENTIONS.md`.
 
 `python tools/validate.py problems/<id>` re-runs the generator's checks: reference vs an independent brute-force implementation on thousands of small inputs per level, reference passes everything well inside the time limit, the starting code behaves as its format requires, and the naive approach times out where efficiency should matter.
