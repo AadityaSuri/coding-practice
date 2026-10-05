@@ -70,7 +70,7 @@ If solving the problem requires a concept that a strong generalist engineer woul
 9. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
 10. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing but reviews and IDEAS.md seeds, and end with a failure summary containing the validator output.
 11. Commit `problems/<id>/`, `IDEAS.md` and (if a request was used) `requests.json` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
-12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
+12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `repair.py`, `doctor.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
 13. Final reply for a generated problem (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, whether it answers one of their requests, validation result, and which problems got a REVIEW.md. End with how to start: `git pull`, then `python practice.py` (the TUI also pulls on launch). No hints about the solution.
 
 ## Nudges
@@ -80,7 +80,7 @@ When the spec says `"action": "nudge"`, the final reply (it becomes the push/ema
 - First line: the problem's title and where they are (`status`: not started, or which level), plus how long it has been waiting (`days_waiting`). If `missed_slots` > 0, say that many new problems have been held back.
 - One sentence on why it's worth finishing, specific to that problem: what the next level adds or what skill it builds. No spoilers or hints about the solution.
 - If a REVIEW.md was written this run, mention it.
-- The command to resume: `python practice.py` (or `python runner.py <folder>`), and that a broken problem can be marked with `b` in the TUI or `runner.py <folder> --bad "reason"` to unblock. Voluntary redos never block new problems; don't nudge about them.
+- The command to resume: `python practice.py` (or `python runner.py <folder>`), and that if the problem itself seems broken they can report it with `b` in the TUI (Claude repairs it) or mark it bad with `runner.py <folder> --bad "reason"` to unblock. Voluntary redos never block new problems; don't nudge about them.
 - Plain tone. No guilt-tripping, no exclamation marks, no "Don't forget!". Vary the wording between runs.
 
 ## Code review (`REVIEW.md`)
@@ -92,6 +92,7 @@ Review the user's passing `solution.py` the way a strong interviewer at Stripe o
 - **Correctness risks**: edge cases the tests didn't force but a real system would hit.
 - **Structure and readability**: decomposition, naming, data modelling, duplicated logic, how well the design absorbed later levels (did level N force a rewrite?). If `snapshots/level<N>.py` exist, compare them: point out where an early decision made a later level painful, or where the design absorbed a new level cleanly. If `notes.md` exists, compare the planned approach with what they built. `progress.json` has their run history (`runs`) and timed sessions (`timed_sessions`); mention them only when telling (e.g. many failed runs on one level).
 - **Python**: idioms that would make the code shorter or clearer (collections, bisect, heapq, dataclasses, generators).
+- **Problem issues**: if `REPAIRS.md` exists, don't hold time lost to a fixed defect against them.
 - **Help used**: if `hints.md` exists, note what the hints unblocked and what that says about the gap to close. If this is a redo (`attempts/attempt<N>/` exists, `progress.json` has `previous_attempts`), compare with the earlier attempt: time taken, test runs, and how the design changed.
 - **Design follow-ups**: if `answers.md` exists, respond to each answer: what's right, what's missing, what an interviewer would push on next. If it doesn't, list the follow-up questions as still open.
 - **One thing to practise next.**
@@ -159,7 +160,7 @@ _ref/bugs.md              bug-squash only: the planted bugs
 harness.py                only for mode=custom
 ```
 
-Created later by the user's tools (never by the generator): `answers.md` (follow-up answers), `notes.md` (planning notes), `hints.md` (hints they asked for), `snapshots/level<N>.py` (their solution when each level first passed), `attempts/attempt<N>/` (archived work from a redo). Local only, gitignored: `.custom_input.json`, `.timer.json`. Added by the scheduled run later: `REVIEW.md`.
+Created later by the user's tools (never by the generator): `answers.md` (follow-up answers), `notes.md` (planning notes), `hints.md` (hints they asked for), `snapshots/level<N>.py` (their solution when each level first passed), `attempts/attempt<N>/` (archived work from a redo), `REPAIRS.md` (issues the user reported and how `repair.py` resolved them). Local only, gitignored: `.custom_input.json`, `.timer.json`. Added by the scheduled run later: `REVIEW.md`.
 
 Repository-level files the scheduled run reads: `progress.json` (never edit), `requests.json` (topic requests; mark used ones), `IDEAS.md` (append seeds).
 

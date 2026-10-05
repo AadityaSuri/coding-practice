@@ -39,7 +39,9 @@ from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Ma
                              Static, Tab, TabbedContent, TabPane, Tabs, TextArea)
 
 import autosync
+import doctor
 import hint
+import repair
 import pick_next
 import runner
 
@@ -48,8 +50,8 @@ PROBLEMS = ROOT / "problems"
 
 # Keep in sync with the scheduled task (local time).
 SCHEDULE_DAYS = pick_next.SCHEDULE_DAYS   # Monday=0 ... Sunday=6
-SCHEDULE_TIME = (12, 53)
-SKIPPED_DATES = {"2026-10-05"}            # one-off skips
+SCHEDULE_TIME = pick_next.SCHEDULE_TIME
+SKIPPED_DATES = pick_next.SKIPPED_DATES
 DEFAULT_TIMED_MINUTES = 90
 REDO_AFTER_DAYS = 30                      # solved problems older than this are suggested for a redo
 
@@ -451,6 +453,39 @@ class LogModal(ModalScreen):
             log.write(line)
 
 
+class DoctorModal(ModalScreen):
+    BINDINGS = [Binding("escape,q", "dismiss", "Close")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal"):
+            yield Label(f"[b {C1}]Doctor[/]  [{DIM}]checking your setup...[/]", id="doctor-title")
+            yield RichLog(wrap=True, markup=True, id="modal-log")
+            yield Label(f"[{DIM}]esc to close[/]")
+
+    def on_mount(self):
+        self.run_checks()
+
+    @work(thread=True)
+    def run_checks(self):
+        log = self.query_one("#modal-log", RichLog)
+        icons = {doctor.OK: f"[{OK}]✓[/]", doctor.WARN: f"[{WARN}]![/]", doctor.FAIL: f"[{BAD}]✗[/]"}
+        worst = []
+
+        def show(group, rows):
+            lines = [f"[b {C2}]{group}[/]"]
+            for level, title, detail, fix in rows:
+                worst.append(level)
+                lines.append(f"  {icons[level]} {escape(title)}: {escape(str(detail))}")
+                if fix and level != doctor.OK:
+                    lines.append(f"      [{DIM}]fix:[/] {escape(fix)}")
+            for ln in lines:
+                self.app.call_from_thread(log.write, ln)
+        doctor.run_checks(on_result=show)
+        verdict = (f"[b {BAD}]Something needs fixing (✗ above).[/]" if doctor.FAIL in worst else
+                   f"[b {WARN}]Working, with warnings.[/]" if doctor.WARN in worst else f"[b {OK}]All good.[/]")
+        self.app.call_from_thread(self.query_one("#doctor-title", Label).update, f"[b {C1}]Doctor[/]  {verdict}")
+
+
 class ConfirmModal(ModalScreen):
     BINDINGS = [Binding("escape,n", "dismiss(False)", "No"), Binding("y", "dismiss(True)", "Yes")]
 
@@ -528,6 +563,7 @@ class HomeScreen(Screen):
         Binding("g", "pull", "Pull new problems"),
         Binding("p", "push", "Push progress"),
         Binding("n", "request", "Request a topic"),
+        Binding("D", "app.doctor", "Doctor"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
@@ -622,7 +658,7 @@ class HomeScreen(Screen):
             m, _ = pend[0]
             lines.append(f"  [{WARN}]on hold[/] until you solve [b]{escape(m['title'])}[/]")
             if nxt:
-                lines.append(f"  [{DIM}](or mark it bad with b) · next check {nxt:%a %b %d, %H:%M}[/]")
+                lines.append(f"  [{DIM}](broken? report it with b) · next check {nxt:%a %b %d, %H:%M}[/]")
         else:
             lines.append(f"  [{OK}]{nxt:%a %b %d, %H:%M}[/]" if nxt else "  (schedule unknown)")
         counts = activity_by_day(progress)
@@ -716,7 +752,8 @@ class ProblemScreen(Screen):
         Binding("a", "answers", "Answers", show=False),
         Binding("n", "next_example", "Load example", show=False),
         Binding("d", "toggle_diff", "Snapshot diff", show=False),
-        Binding("b", "bad", "Mark bad", show=False),
+        Binding("b", "report", "Report a problem", show=False),
+        Binding("D", "app.doctor", "Doctor", show=False),
         Binding("z", "profile", "Profile"),
         Binding("u", "coverage", "Coverage"),
         Binding("h", "hint", "Hint"),
@@ -1101,14 +1138,66 @@ class ProblemScreen(Screen):
     def action_push(self):
         self.app.git_push()
 
-    def action_bad(self):
-        def done(reason):
-            if reason:
-                runner.mark_bad(self.meta, reason)
-                self.notify("Marked as bad. Push to make it stick.")
+    def action_bad(self, reason=None):
+        def done(r):
+            if r:
+                runner.mark_bad(self.meta, r)
+                self.notify("Marked as bad: excluded from your stats, and it no longer blocks new problems.")
                 self.update_status()
-        self.app.push_screen(InputModal("Why is this problem broken? (it will be excluded from your stats)",
-                                        "e.g. level 3 statement contradicts example 2"), done)
+        if reason:
+            done(reason)
+            return
+        self.app.push_screen(InputModal("Why is this problem unusable? (it will be excluded from your stats)",
+                                        "e.g. level 3 can't be solved as stated"), done)
+
+    def action_report(self):
+        if self.busy:
+            self.notify("A run is already in progress.")
+            return
+        if not hint.claude_available():
+            self.notify("Reporting needs the `claude` command (Claude Code). Press D to check your setup.",
+                        severity="error", timeout=6)
+            return
+
+        def got(text):
+            if not text:
+                return
+            self.busy = True
+            self.notify(f"Claude ({repair.repair_model()}) is looking into it in a sandbox copy. This can take "
+                        f"a few minutes; your files aren't touched unless a validated fix comes back.", timeout=10)
+            self.repair_worker(text)
+        self.app.push_screen(InputModal(
+            "What's wrong with this problem? Be specific: which level, example or test, and what you expected.",
+            "e.g. level 2 example 3 says 4, but by the rounding rule it should be 3"), got)
+
+    @work(thread=True, exclusive=True, group="tests")
+    def repair_worker(self, text):
+        try:
+            kind, msg, changed = repair.repair(self.pdir, text)
+        except Exception as e:  # noqa: BLE001
+            kind, msg, changed = "FAILED", f"repair crashed: {e!r}", []
+        finally:
+            self.busy = False
+        self.app.call_from_thread(self.repair_done, text, kind, msg, changed)
+
+    def repair_done(self, report, kind, msg, changed):
+        if kind == "FIXED":
+            self.app.pop_screen()
+            self.app.push_screen(ProblemScreen(self.pdir))
+            self.app.push_screen(LogModal("Fixed", [
+                escape(msg), "", f"[{DIM}]changed:[/] {escape(', '.join(changed))}",
+                f"[{DIM}]Your solution and progress are unchanged; rerun the tests (t). Logged in REPAIRS.md.[/]"]))
+        elif kind == "NOT_A_BUG":
+            self.app.push_screen(LogModal("Not a bug, according to Claude", [
+                escape(msg), "", f"[{DIM}]Nothing was changed. If you still think it's wrong, report it again with "
+                                 f"more detail (b).[/]"]))
+        else:
+            def maybe_bad(yes):
+                if yes:
+                    self.action_bad(reason=f"repair failed: {report}")
+            self.app.push_screen(ConfirmModal(
+                f"[b {BAD}]Couldn't fix it.[/]\n\n{escape(msg)}\n\nNothing was changed. Mark this problem as bad "
+                f"instead? That excludes it from your stats and unblocks new problems."), maybe_bad)
 
     def on_button_pressed(self, event):
         if event.button.id == "run-custom":
@@ -1566,6 +1655,9 @@ class PracticeApp(App):
         for screen in self.screen_stack:
             if hasattr(screen, "refresh_theme"):
                 screen.refresh_theme()
+
+    def action_doctor(self):
+        self.push_screen(DoctorModal())
 
     @work(thread=True, exclusive=True, group="git")
     def git_pull(self, startup=False):

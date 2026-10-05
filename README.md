@@ -15,7 +15,7 @@ On launch the TUI runs `git pull` in the background (it shares a lock with auto-
 
 Theme: `ctrl+p` → "Change theme" previews and switches between Textual's built-in themes (Tokyo Night by default; Catppuccin, Nord, Gruvbox, Rosé Pine, Flexoki, Dracula, Solarized, light variants...). Your choice is saved locally in `.tui_settings.json`.
 
-Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. It also lists your pending topic requests and solved problems that are due for a redo (30+ days old). `enter` open · `f` filter (all / in progress / solved / new) · `n` request a topic for a future problem · `g` git pull · `p` commit + push your work · `r` refresh · `q` quit.
+Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. It also lists your pending topic requests and solved problems that are due for a redo (30+ days old). `enter` open · `f` filter (all / in progress / solved / new) · `n` request a topic for a future problem · `D` doctor · `g` git pull · `p` commit + push your work · `r` refresh · `q` quit.
 
 Problem screen:
 
@@ -36,7 +36,8 @@ Problem screen:
 | `f` | rate the problem (difficulty, fun, comment); also asked automatically when you finish |
 | `R` | redo a solved problem from scratch: archives your work to `attempts/attemptN/`, resets `solution.py`; History compares attempts |
 | `d` | in Snapshots: toggle full code / diff against the previous level |
-| `b` | mark the problem as broken |
+| `b` | report a problem with the problem: describe it, and Claude Code (Opus 5.5) investigates in a sandbox copy. A validated fix to the spec/tests is applied (your solution and progress are untouched), "not a bug" comes with an explanation, and if it can't be fixed you can mark the problem bad instead. Logged in `REPAIRS.md` |
+| `D` | Doctor: checks git and GitHub access, auto-push, Claude Code login, VS Code, data files and the schedule, with a fix for anything broken (also on the home screen) |
 | `←` / `→` (or `[` / `]`) | previous / next tab, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
@@ -66,6 +67,8 @@ The runner tests your current level plus every earlier level (later changes can 
 - `--rate 3 4 "comment"`: rate difficulty and fun (1-5).
 - `--redo`: archive a solved problem and start it again from scratch.
 - `--bad "reason"` marks a broken problem; it is excluded from your stats.
+- `python repair.py problems/<id> "what's wrong"`: report a problem (the TUI's `b`).
+- `python doctor.py [--offline]`: setup health check (the TUI's `D`).
 - `python hint.py problems/<id>`: the next hint (needs the `claude` CLI).
 - `python pick_next.py --request "a rate limiter with Redis-style semantics"`: queue a topic.
 - Don't open `tests/` or `_ref/` until you're done.
@@ -93,7 +96,7 @@ Whenever `progress.json` changes (a full test run, marking a problem bad, finish
 
 ## One problem at a time
 
-A new problem is only generated once every earlier problem is fully solved (or marked broken with `b` in the TUI / `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Voluntary redos don't count as unsolved. Progress is pushed automatically after each run (see Auto-push), so the next scheduled run sees it.
+A new problem is only generated once every earlier problem is fully solved (or marked bad: `b` in the TUI offers it when a repair fails, or `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Voluntary redos don't count as unsolved. Progress is pushed automatically after each run (see Auto-push), so the next scheduled run sees it.
 
 ## Difficulty and selection
 

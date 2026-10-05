@@ -83,8 +83,8 @@ def get_hint(pdir, meta, level, n, failure_text="", timeout=240):
         err = (p.stderr or p.stdout or "no output").strip().splitlines()
         last = err[-1] if err else "no output"
         if any(w in last.lower() for w in ("authenticat", "oauth", "login", "log in", "unauthorized", "api key")):
-            return False, ("Your Claude Code login has expired or is missing. In a terminal, run `claude`, type "
-                           "/login and finish the browser sign-in, then press h again. No hint was used.\n\n"
+            return False, ("Your Claude Code login has expired or is missing. In a terminal, run "
+                           "`claude auth login` and finish the browser sign-in, then press h again. No hint was used.\n\n"
                            f"(claude said: {last})")
         if "model" in last.lower():
             return False, (f"`claude` couldn't use the hint model {hint_model()!r}: {last}\n\nSet another with "

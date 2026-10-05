@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Validate a generated problem before it is committed.
 
-Usage: python tools/validate.py problems/<id>
+Usage: python tools/validate.py problems/<id> [--repair]
+
+--repair validates an existing problem (used by repair.py): the starting-code checks run on
+_ref/starter.py instead of solution.py, which the user may have edited.
 
 Exit code 0 only if every check passes:
   1. layout: meta.json fields, level1.md..levelN.md each with an example, test files, sizes
@@ -43,6 +46,7 @@ FORMATS = ("build", "bug-squash", "extend", "callback")
 MAX_LINES, WARN_LINES = 450, 320   # single-file scope: non-blank lines in reference.py / solution.py
 
 errors, warnings = [], []
+REPAIR = "--repair" in sys.argv   # validating an existing problem: check _ref/starter.py, not the user's solution.py
 
 
 def fail(msg):
@@ -159,9 +163,9 @@ def check_layout(pdir):
         return None
     if meta["theory"] is False and (pdir / "THEORY.md").exists():
         fail("THEORY.md exists but meta.theory is false")
-    if (pdir / "solution.py").read_text() != (pdir / "_ref/starter.py").read_text():
+    if not REPAIR and (pdir / "solution.py").read_text() != (pdir / "_ref/starter.py").read_text():
         fail("_ref/starter.py must be an exact copy of the starting solution.py")
-    for rel in ("_ref/reference.py", "solution.py"):
+    for rel in ("_ref/reference.py", "_ref/starter.py" if REPAIR else "solution.py"):
         n = sum(1 for line in (pdir / rel).read_text().splitlines() if line.strip())
         if n > MAX_LINES:
             fail(f"{rel} has {n} non-blank lines (max {MAX_LINES}); the whole solution must fit comfortably in one file")
@@ -253,7 +257,7 @@ def reference_suites(pdir, meta):
 
 def stub_check(pdir, meta):
     fmt, pre = meta["format"], meta["prefilled_levels"]
-    sol = pdir / "solution.py"
+    sol = pdir / ("_ref/starter.py" if REPAIR else "solution.py")
 
     def level_results(lv):
         suite = runner.load_level(pdir, lv)
@@ -356,8 +360,8 @@ def brute_on_large(pdir, meta):
 
 
 def main():
-    pdir = Path(sys.argv[1]).resolve()
-    print(f"validating {pdir.name}")
+    pdir = Path([a for a in sys.argv[1:] if not a.startswith("--")][0]).resolve()
+    print(f"validating {pdir.name}" + (" (repair mode: checks the starter code, not your solution)" if REPAIR else ""))
     meta = check_layout(pdir)
     if meta is None:
         sys.exit(1)
