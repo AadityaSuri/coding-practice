@@ -1,7 +1,7 @@
 {
   "problems": {
     "2026-10-05_billing-ledger-01": {
-      "attempts": 6,
+      "attempts": 7,
       "bad": false,
       "first_run_ts": 1791188940,
       "format": "build",
@@ -13,7 +13,7 @@
         }
       ],
       "id": "2026-10-05_billing-ledger-01",
-      "last_ts": 1791198210,
+      "last_ts": 1791199821,
       "level_pass_ts": {
         "1": 1791193552
       },
@@ -98,6 +98,21 @@
             ]
           ],
           "ts": 1791198210
+        },
+        {
+          "attempt": 7,
+          "consecutive": 1,
+          "levels": [
+            [
+              19,
+              19
+            ],
+            [
+              2,
+              22
+            ]
+          ],
+          "ts": 1791199821
         }
       ],
       "secs_to_full_pass": null,
