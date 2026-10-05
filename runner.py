@@ -310,19 +310,50 @@ def current_level(meta):
     return min(passed + 1, meta["levels"]), passed
 
 
-def record_run(meta, consecutive):
-    """Log one full run. Returns the updated record."""
+MAX_RUNS_KEPT = 200
+
+
+def record_run(meta, consecutive, pdir=None, result=None):
+    """Log one full run: attempts, level passes, run history, and per-level solution snapshots.
+
+    Snapshots: when a run passes a level for the first time, solution.py is copied to
+    snapshots/level<N>.py so you can see how the design evolved. Returns the updated record.
+    """
     data = load_progress()
     rec = _record(data, meta)
     rec["attempts"] += 1
     now = int(time.time())
     rec["last_ts"] = now
+    newly = []
     if consecutive > rec["levels_passed"]:
         for lvl in range(rec["levels_passed"] + 1, consecutive + 1):
             rec["level_pass_ts"].setdefault(str(lvl), now)
+            newly.append(lvl)
         rec["levels_passed"] = consecutive
         if consecutive == meta["levels"] and rec["secs_to_full_pass"] is None:
             rec["secs_to_full_pass"] = now - rec["first_run_ts"]
+    run = {"ts": now, "attempt": rec["attempts"], "consecutive": consecutive}
+    if result is not None:
+        run["levels"] = [[sum(p["passed"] for p in e["parts"]), sum(p["total"] for p in e["parts"])]
+                         for e in result["levels"]]
+    rec.setdefault("runs", []).append(run)
+    rec["runs"] = rec["runs"][-MAX_RUNS_KEPT:]
+    _save_progress(data)
+    if pdir is not None and newly:
+        snap_dir = Path(pdir) / "snapshots"
+        snap_dir.mkdir(exist_ok=True)
+        code = (Path(pdir) / "solution.py").read_text()
+        for lvl in newly:
+            if lvl > meta.get("prefilled_levels", 0):
+                (snap_dir / f"level{lvl}.py").write_text(code)
+    return rec
+
+
+def record_timed_session(meta, session):
+    """Append a finished timed-mode session {start, minutes, end, levels_at_start, levels_at_end}."""
+    data = load_progress()
+    rec = _record(data, meta)
+    rec.setdefault("timed_sessions", []).append(session)
     _save_progress(data)
     return rec
 
@@ -428,7 +459,7 @@ def main():
         print(f"\nLevels 1..{target} pass.")
     if args.no_record:
         return
-    rec = record_run(meta, result["consecutive"])
+    rec = record_run(meta, result["consecutive"], pdir, result)
     print("\n".join(after_run_messages(meta, rec, result["consecutive"], target, pdir)))
 
 

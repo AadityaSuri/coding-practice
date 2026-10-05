@@ -6,12 +6,14 @@
 
 Everything except editing lives here: browse problems, read levels / theory /
 follow-ups / reviews, run tests (logged exactly like runner.py), try custom inputs,
+time yourself, take notes, look back at your solution snapshots and run history,
 and sync with GitHub. Editing happens in VS Code: `e` opens solution.py there
 (this repo's .vscode/settings.json turns completions off).
 
 Set PRACTICE_EDITOR to use a different editor command, e.g. PRACTICE_EDITOR="code -n".
 """
 import datetime
+import difflib
 import json
 import os
 import platform
@@ -19,18 +21,21 @@ import shlex
 import shutil
 import subprocess
 import time
+from collections import Counter
 from pathlib import Path
 
 from rich.markup import escape
 from rich.syntax import Syntax
+from rich.table import Table
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Markdown, RichLog, Static,
-                             Tab, TabbedContent, TabPane, TextArea)
+from textual.theme import Theme
+from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Markdown, OptionList, RichLog,
+                             Static, Tab, TabbedContent, TabPane, TextArea)
 
 import pick_next
 import runner
@@ -38,10 +43,85 @@ import runner
 ROOT = Path(__file__).resolve().parent
 PROBLEMS = ROOT / "problems"
 
-# Keep in sync with the scheduled task (local time): Mon/Wed/Sat at 12:53.
+# Keep in sync with the scheduled task (local time).
 SCHEDULE_DAYS = pick_next.SCHEDULE_DAYS   # Monday=0 ... Sunday=6
 SCHEDULE_TIME = (12, 53)
-SKIPPED_DATES = {"2026-10-05"}     # one-off skips
+SKIPPED_DATES = {"2026-10-05"}            # one-off skips
+DEFAULT_TIMED_MINUTES = 90
+
+# --------------------------------------------------------------------------
+# synthwave palette
+# --------------------------------------------------------------------------
+PINK, MAGENTA, PURPLE, CYAN = "#ff2a6d", "#d300c5", "#9d4edd", "#05d9e8"
+YELLOW, ORANGE, GREEN, RED = "#fdf500", "#ff8b3d", "#39ff14", "#ff3864"
+BG, SURFACE, PANEL, DIM, TEXT = "#0d0221", "#160636", "#241256", "#8a7fb8", "#f4eeff"
+
+SYNTHWAVE = Theme(
+    name="synthwave84",
+    primary=PINK, secondary=CYAN, accent=YELLOW, warning=ORANGE, error=RED, success=GREEN,
+    foreground=TEXT, background=BG, surface=SURFACE, panel=PANEL, boost="#2d1466", dark=True,
+    variables={
+        "footer-key-foreground": CYAN,
+        "footer-description-foreground": TEXT,
+        "block-cursor-background": PINK,
+        "block-cursor-foreground": BG,
+        "block-cursor-text-style": "bold",
+        "input-selection-background": f"{MAGENTA} 45%",
+        "scrollbar": PANEL,
+        "scrollbar-hover": MAGENTA,
+        "scrollbar-active": PINK,
+    },
+)
+
+CODE_THEME, CODE_BG = "dracula", "#1a0a3a"
+
+FONT = {  # 3-row block font for the banner
+    "C": ["█▀▀", "█  ", "▀▀▀"], "O": ["█▀█", "█ █", "▀▀▀"], "D": ["█▀▄", "█ █", "▀▀ "],
+    "I": ["█", "█", "▀"], "N": ["█▄ █", "█ ▀█", "▀  ▀"], "G": ["█▀▀ ", "█ ▀█", "▀▀▀▀"],
+    "P": ["█▀█", "█▀▀", "▀  "], "R": ["█▀█", "█▀▄", "▀ ▀"], "A": ["█▀█", "█▀█", "▀ ▀"],
+    "T": ["▀█▀", " █ ", " ▀ "], "E": ["█▀▀", "█▀▀", "▀▀▀"], " ": ["  ", "  ", "  "],
+    "/": ["  ▄▀", " ▄▀ ", "▀   "],
+}
+
+
+def _hex(c):
+    c = c.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def lerp(stops, t):
+    t = min(max(t, 0.0), 1.0) * (len(stops) - 1)
+    i = min(int(t), len(stops) - 2)
+    a, b = _hex(stops[i]), _hex(stops[i + 1])
+    f = t - i
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * f) for x, y in zip(a, b))
+
+
+def gradient(s, stops, style=""):
+    out = Text()
+    n = max(1, len(s) - 1)
+    for i, ch in enumerate(s):
+        out.append(ch, style=f"{style} {lerp(stops, i / n)}".strip())
+    return out
+
+
+def banner(width_hint=0):
+    word = "CODING / PRACTICE"
+    rows = ["  ".join(FONT[ch][r] for ch in word) for r in range(3)]
+    width = max(len(r) for r in rows)
+    out = Text()
+    for r in rows:
+        out.append_text(gradient(r.ljust(width), [PINK, MAGENTA, PURPLE, CYAN], "bold"))
+        out.append("\n")
+    out.append_text(gradient("━" * width, [ORANGE, PINK, MAGENTA, PURPLE]))
+    out.append("\n")
+    out.append_text(gradient("  ░▒▓ SYSTEMS DIVISION ▓▒░   multi-level problems · neon edition · est. 2026",
+                             [YELLOW, ORANGE, PINK], "italic"))
+    return out
+
+
+def h(title):
+    return f"[b {PINK}]▌[/][b {CYAN}]{title.upper()}[/]"
 
 
 # --------------------------------------------------------------------------
@@ -62,15 +142,15 @@ def list_problems():
 def level_dots(meta, rec):
     passed = rec["levels_passed"] if rec else 0
     pre = meta.get("prefilled_levels", 0)
-    dots = []
+    out = []
     for lv in range(1, meta["levels"] + 1):
         if lv <= pre:
-            dots.append("◆")
+            out.append(f"[{CYAN}]◆[/]")
         elif lv <= passed:
-            dots.append("●")
+            out.append(f"[{GREEN}]●[/]")
         else:
-            dots.append("○")
-    return "".join(dots)
+            out.append(f"[{DIM}]○[/]")
+    return "".join(out)
 
 
 def status_of(meta, rec):
@@ -106,6 +186,13 @@ def pretty(x, limit=3000):
     return s if len(s) <= limit else s[:limit] + f"\n... ({len(s)} chars)"
 
 
+def short(x, limit=120):
+    if isinstance(x, str) and x.startswith("<") and x.endswith(">"):
+        return x
+    s = json.dumps(x, default=str)
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
 def open_in_editor(path):
     """Open the repo folder + file in VS Code (so workspace settings apply). Returns error text or None."""
     path = Path(path)
@@ -136,9 +223,30 @@ def ensure_answers(pdir):
                 s = line.strip()
                 if s[:2] in {f"{k}." for k in range(1, 10)}:
                     qs.append(s)
-        body = "# Answers\n\n" + "".join(f"## {q}\n\n\n" for q in qs)
-        ans.write_text(body)
+        ans.write_text("# Answers\n\n" + "".join(f"## {q}\n\n\n" for q in qs))
     return ans
+
+
+NOTES_TEMPLATE = """# Notes
+
+## Approach
+
+
+## Data structures and complexity
+
+
+## Edge cases to handle
+
+
+## What I'd do differently
+"""
+
+
+def ensure_notes(pdir):
+    notes = pdir / "notes.md"
+    if not notes.exists():
+        notes.write_text(NOTES_TEMPLATE)
+    return notes
 
 
 def git(*args, timeout=120):
@@ -153,6 +261,135 @@ def load_gen(pdir):
     return runner._load_module(pdir / "_ref" / "gen_tests.py", "gen_tests_tui")
 
 
+def code_view(code, lexer="python"):
+    return Syntax(code, lexer, line_numbers=lexer == "python", word_wrap=False, theme=CODE_THEME,
+                  indent_guides=lexer == "python", background_color=CODE_BG)
+
+
+# --------------------------------------------------------------------------
+# diffs
+# --------------------------------------------------------------------------
+MISSING, ABSENT = "<missing>", "<not expected>"
+
+
+def diff_entries(got, exp, mode="exact", path="", out=None, limit=25, label=None):
+    """Where got and expected differ: list of (where, expected, got), at most `limit`."""
+    if out is None:
+        out = []
+    if len(out) >= limit:
+        return out
+    where = label(path) if label else (path or "(whole output)")
+    if isinstance(got, dict) and isinstance(exp, dict):
+        for k in sorted(set(got) | set(exp), key=str):
+            p = f"{path}.{k}" if path else str(k)
+            if k not in got:
+                out.append((p, exp[k], MISSING))
+            elif k not in exp:
+                out.append((p, ABSENT, got[k]))
+            else:
+                diff_entries(got[k], exp[k], mode, p, out, limit)
+            if len(out) >= limit:
+                break
+    elif isinstance(got, list) and isinstance(exp, list) and mode == "unordered" and not path and label is None:
+        g, e = Counter(json.dumps(x, sort_keys=True) for x in got), Counter(json.dumps(x, sort_keys=True) for x in exp)
+        for item in (e - g).elements():
+            out.append(("missing item", json.loads(item), MISSING))
+        for item in (g - e).elements():
+            out.append(("unexpected item", ABSENT, json.loads(item)))
+    elif isinstance(got, list) and isinstance(exp, list):
+        for i in range(max(len(got), len(exp))):
+            p = f"{path}[{i}]"
+            if i >= len(got):
+                out.append((label(p) if label and not path else p, exp[i], MISSING))
+            elif i >= len(exp):
+                out.append((label(p) if label and not path else p, ABSENT, got[i]))
+            elif not runner.equal(got[i], exp[i], mode):
+                if label and not path:
+                    sub = diff_entries(got[i], exp[i], mode, "", [], limit - len(out))
+                    out += [(label(p) + ("" if w == "(whole output)" else f" {w}"), ev, gv) for w, ev, gv in sub]
+                else:
+                    diff_entries(got[i], exp[i], mode, p, out, limit)
+            if len(out) >= limit:
+                break
+    elif not runner.equal(got, exp, mode):
+        out.append((where, exp, got))
+    return out
+
+
+def diff_table(got, exp, meta, ops=None, limit=25):
+    mode = meta.get("compare", "exact")
+    label = None
+    if ops is not None:
+        def label(p):
+            try:
+                i = int(p.strip("[]"))
+                return f"op {i} · {ops[i][0]}"
+            except (ValueError, IndexError, TypeError):
+                return p
+    got, exp = runner._norm(got), runner._norm(exp)
+    if type(got) is not type(exp):
+        entries = [("(whole output)", exp, got)]
+    else:
+        entries = diff_entries(got, exp, mode, limit=limit, label=label)
+    if not entries:
+        return Text("outputs differ only in a way the diff can't show (e.g. element order)", style=DIM)
+    t = Table(title=f"{len(entries)}{'+' if len(entries) >= limit else ''} difference(s)", title_style=f"b {YELLOW}",
+              border_style=MAGENTA, header_style=f"b {CYAN}", show_lines=False, expand=False)
+    t.add_column("where", style=TEXT, no_wrap=True)
+    t.add_column("expected", style=CYAN, overflow="fold", max_width=60)
+    t.add_column("got", style=PINK, overflow="fold", max_width=60)
+    for where, ev, gv in entries:
+        t.add_row(escape(str(where)), escape(short(ev)), escape(short(gv)))
+    return t
+
+
+# --------------------------------------------------------------------------
+# activity
+# --------------------------------------------------------------------------
+def activity_by_day(progress):
+    counts = Counter()
+    for r in progress.values():
+        runs = r.get("runs") or []
+        stamps = [x["ts"] for x in runs] or [t for t in {r.get("first_run_ts"), r.get("last_ts")} if t]
+        for ts in stamps:
+            counts[datetime.date.fromtimestamp(ts)] += 1
+    return counts
+
+
+def streaks(counts, today):
+    d = today if counts.get(today) else today - datetime.timedelta(days=1)
+    cur = 0
+    while counts.get(d):
+        cur += 1
+        d -= datetime.timedelta(days=1)
+    best = run = 0
+    prev = None
+    for day in sorted(k for k, v in counts.items() if v):
+        run = run + 1 if prev and (day - prev).days == 1 else 1
+        best = max(best, run)
+        prev = day
+    return cur, best
+
+
+def heatmap(counts, today, weeks=16):
+    start = today - datetime.timedelta(days=today.weekday()) - datetime.timedelta(weeks=weeks - 1)
+    rows = []
+    for wd in range(7):
+        cells = []
+        for w in range(weeks):
+            d = start + datetime.timedelta(weeks=w, days=wd)
+            if d > today:
+                cells.append("  ")
+                continue
+            n = counts.get(d, 0)
+            colour = "#2a1a4a" if n == 0 else MAGENTA if n == 1 else PINK if n <= 3 else YELLOW
+            mark = "◆" if d == today else "■"
+            cells.append(f"[{colour}]{mark}[/] ")
+        rows.append(f"  [{DIM}]{'MTWTFSS'[wd]}[/] " + "".join(cells))
+    rows.append(f"    [{DIM}]less[/] [#2a1a4a]■[/] [{MAGENTA}]■[/] [{PINK}]■[/] [{YELLOW}]■[/] [{DIM}]more   ◆ today[/]")
+    return rows
+
+
 # --------------------------------------------------------------------------
 # modals
 # --------------------------------------------------------------------------
@@ -165,10 +402,9 @@ class LogModal(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modal"):
-            yield Label(f"[b]{escape(self.title_text)}[/b]")
-            log = RichLog(wrap=True, markup=False, id="modal-log")
-            yield log
-            yield Label("[dim]esc to close[/dim]")
+            yield Label(f"[b {PINK}]{escape(self.title_text)}[/]")
+            yield RichLog(wrap=True, markup=True, id="modal-log")
+            yield Label(f"[{DIM}]esc to close[/]")
 
     def on_mount(self):
         log = self.query_one("#modal-log", RichLog)
@@ -176,14 +412,18 @@ class LogModal(ModalScreen):
             log.write(line)
 
 
-class ReasonModal(ModalScreen):
+class InputModal(ModalScreen):
     BINDINGS = [Binding("escape", "dismiss", "Cancel")]
+
+    def __init__(self, prompt, placeholder="", value=""):
+        super().__init__()
+        self.prompt, self.placeholder, self.value = prompt, placeholder, value
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modal"):
-            yield Label("Why is this problem broken? (it will be excluded from your stats)")
-            yield Input(placeholder="e.g. level 3 statement contradicts example 2", id="reason")
-            yield Label("[dim]enter to confirm, esc to cancel[/dim]")
+            yield Label(self.prompt)
+            yield Input(value=self.value, placeholder=self.placeholder, id="modal-input")
+            yield Label(f"[{DIM}]enter to confirm, esc to cancel[/]")
 
     def on_input_submitted(self, event):
         self.dismiss(event.value.strip() or None)
@@ -195,9 +435,9 @@ class ReasonModal(ModalScreen):
 class HomeScreen(Screen):
     BINDINGS = [
         Binding("enter", "open", "Open"),
+        Binding("f", "filter", "Filter"),
         Binding("g", "pull", "Pull new problems"),
         Binding("p", "push", "Push progress"),
-        Binding("f", "filter", "Filter"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
@@ -206,6 +446,24 @@ class HomeScreen(Screen):
     def __init__(self):
         super().__init__()
         self.filter_idx = 0
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        yield Static(banner(), id="banner")
+        with Horizontal(id="home-body"):
+            yield DataTable(id="problems", cursor_type="row", zebra_stripes=True)
+            with VerticalScroll(id="dash-wrap"):
+                yield Static(id="dash")
+        yield Footer()
+
+    def on_mount(self):
+        table = self.query_one("#problems", DataTable)
+        table.add_columns("", "Title", "Theme", "Tier", "Format", "Levels", "Status", "Extras")
+        self.action_refresh()
+        table.focus()
+
+    def on_screen_resume(self):
+        self.action_refresh()
 
     def action_filter(self):
         self.filter_idx = (self.filter_idx + 1) % len(self.FILTERS)
@@ -217,23 +475,6 @@ class HomeScreen(Screen):
         return (f == "all" or (f == "solved" and status == "done") or (f == "new" and status == "new")
                 or (f == "in progress" and status not in ("done", "new", "bad")))
 
-    def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
-        with Horizontal():
-            yield DataTable(id="problems", cursor_type="row", zebra_stripes=True)
-            with VerticalScroll(id="dash-wrap"):
-                yield Static(id="dash")
-        yield Footer()
-
-    def on_mount(self):
-        table = self.query_one("#problems", DataTable)
-        table.add_columns("", "Title", "Theme", "Tier", "Format", "Levels", "Status", "Notes")
-        self.action_refresh()
-        table.focus()
-
-    def on_screen_resume(self):
-        self.action_refresh()
-
     def action_refresh(self):
         table = self.query_one("#problems", DataTable)
         keep = table.cursor_row
@@ -241,21 +482,19 @@ class HomeScreen(Screen):
         progress = runner.load_progress()["problems"]
         for pdir, meta in list_problems():
             rec = progress.get(meta["id"])
-            notes = []
-            if (pdir / "THEORY.md").exists():
-                notes.append("theory")
-            if (pdir / "REVIEW.md").exists():
-                notes.append("review")
-            if (pdir / "answers.md").exists():
-                notes.append("answers")
             st = status_of(meta, rec)
             if not self.keep(st):
                 continue
-            mark = {"new": "[b green]•[/]", "done": "[green]✓[/]", "bad": "[red]✗[/]"}.get(st, "[yellow]…[/]")
-            table.add_row(Text.from_markup(mark), meta["title"], meta["theme"], str(meta["tier"]),
-                          meta.get("format", "build"), level_dots(meta, rec), st, ", ".join(notes),
-                          key=meta["id"])
-        self.sub_title = f"showing: {self.FILTERS[self.filter_idx]}  (f to change)"
+            extras = [name for name, f in (("theory", "THEORY.md"), ("notes", "notes.md"), ("answers", "answers.md"),
+                                           ("review", "REVIEW.md")) if (pdir / f).exists()]
+            mark = {"new": f"[b {YELLOW}]★[/]", "done": f"[b {GREEN}]✓[/]", "bad": f"[{RED}]✗[/]"}.get(st, f"[{PINK}]▶[/]")
+            st_text = {"new": f"[{YELLOW}]new[/]", "done": f"[{GREEN}]solved[/]", "bad": f"[{RED}]bad[/]"}.get(
+                st, f"[{PINK}]{st}[/]")
+            table.add_row(Text.from_markup(mark), Text(meta["title"], style=f"b {TEXT}"),
+                          Text(meta["theme"], style=CYAN), Text(str(meta["tier"]), style=YELLOW),
+                          Text(meta.get("format", "build"), style=MAGENTA), Text.from_markup(level_dots(meta, rec)),
+                          Text.from_markup(st_text), Text(", ".join(extras), style=DIM), key=meta["id"])
+        self.sub_title = f"showing: {self.FILTERS[self.filter_idx]}  ·  f to change"
         if table.row_count:
             table.move_cursor(row=min(keep or 0, table.row_count - 1))
         self.query_one("#dash", Static).update(self.dashboard(progress))
@@ -270,38 +509,46 @@ class HomeScreen(Screen):
         started = sum(1 for _, m in problems if m["id"] in progress)
         levels_done = sum(max(0, r["levels_passed"] - r.get("prefilled", 0)) for r in records)
         attempts = sum(r["attempts"] for r in records)
-        nxt = next_scheduled()
+        bar = "".join(f"[{YELLOW}]█[/]" if i < tier else f"[#2a1a4a]█[/]" for i in range(5))
         lines = [
-            "[b]Progress[/b]",
-            f"  tier [b]{tier}[/b]/5" + (f"  (capped at {cap} for now)" if cap < 5 else ""),
-            f"  {since}/{gap} problems toward the next step-up check",
-            f"  problems: {len(problems)} available, {started} started, {done} complete",
-            f"  levels passed: {levels_done}   full test runs: {attempts}",
+            h("Progress"),
+            f"  tier {bar} [b {YELLOW}]{tier}[/]/5" + (f"  [{DIM}](capped at {cap} for now)[/]" if cap < 5 else ""),
+            f"  [{DIM}]next step-up check:[/] {since}/{gap} problems",
+            f"  [{CYAN}]{done}[/] solved · [{PINK}]{started - done}[/] in progress · {len(problems)} total",
+            f"  [{CYAN}]{levels_done}[/] levels passed · [{CYAN}]{attempts}[/] test runs",
             "",
-            "[b]Next problem[/b]",
+            h("Next problem"),
         ]
-        pend = pick_next.pending_problems(dict((m["id"], m) for _, m in problems), progress)
+        nxt = next_scheduled()
+        pend = pick_next.pending_problems({m["id"]: m for _, m in problems}, progress)
         if pick_next.REQUIRE_SOLVED_BEFORE_NEW and pend:
-            m, r = pend[0]
-            lines.append(f"  [yellow]on hold[/yellow] until you solve [b]{escape(m['title'])}[/b]")
-            lines.append(f"  (or mark it bad with b). Next check: {nxt:%a %b %d, %H:%M}" if nxt else "")
+            m, _ = pend[0]
+            lines.append(f"  [{ORANGE}]on hold[/] until you solve [b]{escape(m['title'])}[/]")
+            if nxt:
+                lines.append(f"  [{DIM}](or mark it bad with b) · next check {nxt:%a %b %d, %H:%M}[/]")
         else:
-            lines.append(f"  {nxt:%a %b %d, %H:%M}" if nxt else "  (schedule unknown)")
+            lines.append(f"  [{GREEN}]{nxt:%a %b %d, %H:%M}[/]" if nxt else "  (schedule unknown)")
+        counts = activity_by_day(progress)
+        today = datetime.date.today()
+        cur, best = streaks(counts, today)
+        flame = f"[{ORANGE}]🔥[/]" if cur >= 3 else ""
+        lines += ["", h("Streak"),
+                  f"  [b {ORANGE}]{cur}[/] day{'s' if cur != 1 else ''} {flame}  [{DIM}]· best {best}[/]", ""]
+        lines += heatmap(counts, today)
         weights, stats = pick_next.theme_weights(records, now, set())
         seen = sorted(((m, t, n) for t, (n, m) in stats.items() if n), key=lambda x: x[0])
         if seen:
-            lines += ["", "[b]Themes by score[/b] (weakest first)"]
-            lines += [f"  {t:20s} {m:.2f}  ({n} problem{'s' if n > 1 else ''})" for m, t, n in seen[:8]]
+            lines += ["", h("Themes") + f" [{DIM}](weakest first)[/]"]
+            lines += [f"  [{CYAN}]{t:20s}[/] {m:.2f} [{DIM}]({n})[/]" for m, t, n in seen[:6]]
         if log:
-            lines += ["", "[b]Tier history[/b]"] + [f"  {escape(x)}" for x in log[-5:]]
+            lines += ["", h("Tier history")] + [f"  [{DIM}]{escape(x)}[/]" for x in log[-4:]]
         return "\n".join(lines)
 
     def selected_dir(self):
         table = self.query_one("#problems", DataTable)
         if not table.row_count:
             return None
-        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
-        return PROBLEMS / key
+        return PROBLEMS / table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
 
     def on_data_table_row_selected(self, event):
         self.app.push_screen(ProblemScreen(PROBLEMS / event.row_key.value))
@@ -324,14 +571,18 @@ class HomeScreen(Screen):
 class ProblemScreen(Screen):
     BINDINGS = [
         Binding("escape", "back", "Back", priority=True),
-        Binding("e", "edit", "Edit solution (VS Code)"),
-        Binding("t", "test", "Run tests"),
-        Binding("v", "visible", "Examples only"),
-        Binding("ctrl+r", "custom", "Run custom input", priority=True),
-        Binding("c", "goto_custom", "Custom input"),
-        Binding("n", "next_example", "Load example", show=False),
-        Binding("a", "answers", "Edit answers"),
+        Binding("e", "edit", "Edit (VS Code)"),
+        Binding("t", "test", "Test"),
+        Binding("v", "visible", "Examples"),
+        Binding("x", "copy_fail", "Copy failing case"),
+        Binding("c", "goto_custom", "Custom"),
+        Binding("ctrl+r", "custom", "Run custom", priority=True),
+        Binding("o", "notes", "Notes"),
+        Binding("ctrl+t", "timer", "Timed mode", priority=True),
         Binding("p", "push", "Push"),
+        Binding("a", "answers", "Answers", show=False),
+        Binding("n", "next_example", "Load example", show=False),
+        Binding("d", "toggle_diff", "Snapshot diff", show=False),
         Binding("b", "bad", "Mark bad", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
@@ -344,6 +595,9 @@ class ProblemScreen(Screen):
         self.shown_levels = 0
         self.busy = False
         self.example_idx = 0
+        self.last_fail = None
+        self.snap_diff = False
+        self.snap_selected = None
 
     # ---- layout
     def compose(self) -> ComposeResult:
@@ -357,20 +611,30 @@ class ProblemScreen(Screen):
                     yield VerticalScroll(Markdown(self.read("THEORY.md")))
             with TabPane("Run", id="run"):
                 yield RichLog(id="run-log", wrap=True, markup=True)
-            with TabPane("Custom input", id="custom"):
+            with TabPane("Custom", id="custom"):
                 with Vertical(id="custom-box"):
                     yield Static(id="custom-help")
                     yield TextArea(self.initial_custom(), id="custom-input", soft_wrap=True,
                                    show_line_numbers=True, tab_behavior="indent")
                     with Horizontal(id="custom-buttons"):
-                        yield Button("Run  (ctrl+r)", id="run-custom", variant="primary")
-                        yield Button("Load example  (n)", id="load-example")
+                        yield Button("▶ Run  ctrl+r", id="run-custom", variant="primary")
+                        yield Button("Load example  n", id="load-example")
                     yield RichLog(id="custom-log", wrap=True, markup=True)
+            with TabPane("Notes", id="notes"):
+                yield VerticalScroll(Markdown(id="notes-md"))
+            with TabPane("Solution", id="solution"):
+                yield VerticalScroll(Static(id="solution-code"))
+            with TabPane("Snapshots", id="snapshots"):
+                with Horizontal():
+                    yield OptionList(id="snap-list")
+                    yield VerticalScroll(Static(id="snap-code"), id="snap-view")
+            with TabPane("History", id="history"):
+                with VerticalScroll():
+                    yield DataTable(id="history-table", zebra_stripes=True, cursor_type="row")
+                    yield Static(id="timed-summary")
             if (self.pdir / "followups.md").exists():
                 with TabPane("Follow-ups", id="followups"):
                     yield VerticalScroll(Markdown(self.followups_text(), id="followups-md"))
-            with TabPane("Solution", id="solution"):
-                yield VerticalScroll(Static(id="solution-code"))
             if self.complete():
                 yield self.reference_pane()
             if (self.pdir / "REVIEW.md").exists():
@@ -378,48 +642,35 @@ class ProblemScreen(Screen):
                     yield VerticalScroll(Markdown(self.read("REVIEW.md")))
         yield Footer()
 
-    def complete(self):
-        return runner.current_level(self.meta)[1] >= self.meta["levels"]
-
-    def code_view(self, path, title=None):
-        if not path.exists():
-            return Text(f"{path.name} not found")
-        return Syntax(path.read_text(), "python", line_numbers=True, word_wrap=False,
-                      theme="monokai", indent_guides=True)
+    def level_pane(self, lv):
+        name = f"Lv{lv}" + ("·pre" if lv <= self.meta.get("prefilled_levels", 0) else "")
+        self.shown_levels = max(self.shown_levels, lv)
+        return TabPane(name, VerticalScroll(Markdown(self.read(f"level{lv}.md"))), id=f"level-{lv}")
 
     def reference_pane(self):
-        parts = [Static("[dim]Unlocked because you passed every level. This is the intended approach, "
-                        "not the only correct one.[/dim]"),
-                 Static(self.code_view(self.pdir / "_ref" / "reference.py"))]
+        parts = [Static(f"[{DIM}]Unlocked because you passed every level. This is the intended approach, "
+                        "not the only correct one.[/]"),
+                 Static(code_view((self.pdir / "_ref" / "reference.py").read_text()))]
         if (self.pdir / "_ref" / "bugs.md").exists():
             parts.append(Markdown(self.read("_ref/bugs.md")))
         return TabPane("Reference", VerticalScroll(*parts), id="reference")
 
-    def refresh_solution(self):
-        self.query_one("#solution-code", Static).update(self.code_view(self.pdir / "solution.py"))
-
-    def on_tabbed_content_tab_activated(self, event):
-        if event.pane is not None and event.pane.id == "solution":
-            self.refresh_solution()
-
-    def level_pane(self, lv):
-        name = f"Level {lv}"
-        if lv <= self.meta.get("prefilled_levels", 0):
-            name += " (existing)"
-        self.shown_levels = max(self.shown_levels, lv)
-        return TabPane(name, VerticalScroll(Markdown(self.read(f"level{lv}.md"))), id=f"level-{lv}")
-
     def on_mount(self):
         self.update_status()
         self.refresh_solution()
+        self.refresh_notes()
+        self.refresh_snapshots()
+        self.refresh_history()
         cur, _ = runner.current_level(self.meta)
         self.query_one("#tabs", TabbedContent).active = f"level-{min(cur, self.unlocked())}"
+        mode = self.meta.get("mode")
         self.query_one("#custom-help", Static).update(
-            "Edit the input as JSON (" + ("an args list" if self.meta.get("mode") == "function" else
-                                          "a list of [method, args...] ops" if self.meta.get("mode") == "class"
-                                          else "the harness input") +
-            "). Expected output is shown only if the input satisfies the constraints of your current level. "
-            "Esc leaves the editor so shortcut keys work again.")
+            f"[{CYAN}]Custom input[/] as JSON (" + ("an args list" if mode == "function" else
+                                                  "a list of [method, args...] ops" if mode == "class"
+                                                  else "the harness input") +
+            f"). [{DIM}]Expected output is shown only if the input satisfies the constraints of your current "
+            f"level. Esc leaves the editor so shortcut keys work again.[/]")
+        self.set_interval(1, self.tick)
         if (self.pdir / "THEORY.md").exists() and runner.current_level(self.meta)[1] <= self.meta.get("prefilled_levels", 0):
             self.notify("This problem has a THEORY.md. Read the Theory tab first.", timeout=6)
 
@@ -435,28 +686,18 @@ class ProblemScreen(Screen):
             text += "\n\n---\n\n" + ans.read_text()
         return text
 
+    def complete(self):
+        return runner.current_level(self.meta)[1] >= self.meta["levels"]
+
     def unlocked(self):
         cur, passed = runner.current_level(self.meta)
         return self.meta["levels"] if passed >= self.meta["levels"] else cur
 
-    def update_status(self):
-        rec = runner.problem_record(self.meta)
-        cur, passed = runner.current_level(self.meta)
-        m = self.meta
-        bits = [f"[b]{escape(m['title'])}[/b]", f"{m['theme']}", f"tier {m['tier']}", m.get("format", "build"),
-                f"levels {level_dots(m, rec)}"]
-        if passed >= m["levels"]:
-            bits.append("[green]complete[/green]")
-        else:
-            bits.append(f"current level [b]{cur}[/b]")
-        if rec:
-            bits.append(f"{rec['attempts']} runs")
-        if (self.pdir / "THEORY.md").exists():
-            bits.append("[yellow]has theory[/yellow]")
-        self.query_one("#status", Static).update("  ·  ".join(bits) + f"\n[dim]{self.pdir.relative_to(ROOT)}/solution.py[/dim]")
-
     def custom_path(self):
         return self.pdir / ".custom_input.json"
+
+    def timer_path(self):
+        return self.pdir / ".timer.json"
 
     def examples(self):
         out = []
@@ -473,10 +714,124 @@ class ProblemScreen(Screen):
         ex = self.examples()
         return format_args(ex[0]) if ex else "[]"
 
+    # ---- refreshers
+    def update_status(self):
+        rec = runner.problem_record(self.meta)
+        cur, passed = runner.current_level(self.meta)
+        m = self.meta
+        sep = f" [{MAGENTA}]·[/] "
+        bits = [f"[b {PINK}]{escape(m['title'])}[/]", f"[{CYAN}]{m['theme']}[/]", f"[{YELLOW}]tier {m['tier']}[/]",
+                f"[{MAGENTA}]{m.get('format', 'build')}[/]", level_dots(m, rec)]
+        bits.append(f"[b {GREEN}]complete[/]" if passed >= m["levels"] else f"level [b {YELLOW}]{cur}[/]/{m['levels']}")
+        if rec:
+            bits.append(f"[{DIM}]{rec['attempts']} runs[/]")
+        if (self.pdir / "THEORY.md").exists():
+            bits.append(f"[{ORANGE}]theory[/]")
+        timer = self.timer_text()
+        line2 = f"[{DIM}]{self.pdir.relative_to(ROOT)}/solution.py[/]"
+        if timer:
+            line2 += "    " + timer
+        self.query_one("#status", Static).update(sep.join(bits) + "\n" + line2)
+
+    def refresh_solution(self):
+        p = self.pdir / "solution.py"
+        self.query_one("#solution-code", Static).update(code_view(p.read_text()) if p.exists() else "no solution.py")
+
+    def refresh_notes(self):
+        p = self.pdir / "notes.md"
+        text = p.read_text() if p.exists() else "*No notes yet. Press **o** to open notes.md in VS Code.*"
+        self.query_one("#notes-md", Markdown).update(text)
+
+    def snapshots(self):
+        d = self.pdir / "snapshots"
+        if not d.is_dir():
+            return []
+        return sorted(d.glob("level*.py"), key=lambda p: int(p.stem[5:]) if p.stem[5:].isdigit() else 0)
+
+    def refresh_snapshots(self):
+        ol = self.query_one("#snap-list", OptionList)
+        ol.clear_options()
+        snaps = self.snapshots()
+        rec = runner.problem_record(self.meta) or {}
+        for p in snaps:
+            ts = (rec.get("level_pass_ts") or {}).get(p.stem[5:])
+            when = datetime.datetime.fromtimestamp(ts).strftime("%b %d %H:%M") if ts else ""
+            ol.add_option(f"Level {p.stem[5:]}  [{DIM}]{when}[/]")
+        if snaps:
+            idx = len(snaps) - 1
+            self.snap_selected = idx
+            self.show_snapshot(idx)
+
+            def select_latest():
+                ol.highlighted = idx
+            self.call_after_refresh(select_latest)
+        else:
+            self.query_one("#snap-code", Static).update(
+                f"[{DIM}]No snapshots yet. Each time you pass a level for the first time, your solution.py is "
+                f"saved here, so you can see how the design changed level by level.[/]")
+
+    def show_snapshot(self, idx):
+        snaps = self.snapshots()
+        if not snaps or idx is None or idx >= len(snaps):
+            return
+        self.snap_selected = idx
+        cur = snaps[idx].read_text()
+        view = self.query_one("#snap-code", Static)
+        if self.snap_diff and idx > 0:
+            prev = snaps[idx - 1].read_text()
+            diff = "".join(difflib.unified_diff(prev.splitlines(True), cur.splitlines(True),
+                                                fromfile=snaps[idx - 1].name, tofile=snaps[idx].name))
+            view.update(code_view(diff or "(no changes)", "diff"))
+        else:
+            view.update(code_view(cur))
+
+    def on_option_list_option_highlighted(self, event):
+        if event.option_list.id == "snap-list":
+            self.show_snapshot(event.option_index)
+
+    def refresh_history(self):
+        table = self.query_one("#history-table", DataTable)
+        table.clear(columns=True)
+        levels = self.meta["levels"]
+        table.add_columns("#", "when", *[f"L{i}" for i in range(1, levels + 1)], "passed through")
+        rec = runner.problem_record(self.meta) or {}
+        for run in reversed(rec.get("runs", [])):
+            cells = []
+            for i in range(levels):
+                if i < len(run.get("levels", [])):
+                    ok, tot = run["levels"][i]
+                    cells.append(Text(f"{ok}/{tot}", style=GREEN if ok == tot else PINK))
+                else:
+                    cells.append(Text("·", style=DIM))
+            when = datetime.datetime.fromtimestamp(run["ts"]).strftime("%a %b %d %H:%M")
+            through = run.get("consecutive", 0)
+            table.add_row(Text(str(run.get("attempt", "")), style=DIM), when, *cells,
+                          Text(f"level {through}" if through else "—", style=YELLOW if through else DIM))
+        sessions = rec.get("timed_sessions", [])
+        lines = []
+        if not rec.get("runs"):
+            lines.append(f"[{DIM}]No logged runs yet. Full test runs (t) appear here.[/]")
+        if sessions:
+            lines += ["", h("Timed sessions")]
+            for s in reversed(sessions):
+                start = datetime.datetime.fromtimestamp(s["start"]).strftime("%a %b %d %H:%M")
+                used = (s["end"] - s["start"]) // 60
+                lines.append(f"  {start}  [{YELLOW}]{s['minutes']} min[/]  ·  used {used} min  ·  "
+                             f"levels [{GREEN}]{s['levels_at_start']} → {s['levels_at_end']}[/] of {levels}")
+        self.query_one("#timed-summary", Static).update("\n".join(lines))
+
+    def on_tabbed_content_tab_activated(self, event):
+        pid = event.pane.id if event.pane is not None else None
+        if pid == "solution":
+            self.refresh_solution()
+        elif pid == "notes":
+            self.refresh_notes()
+        elif pid == "followups":
+            self.query_one("#followups-md", Markdown).update(self.followups_text())
+
     # ---- actions
     def action_back(self):
-        focused = self.focused
-        if isinstance(focused, (TextArea, Input)):
+        if isinstance(self.focused, (TextArea, Input)):
             self.set_focus(None)
             return
         self.app.pop_screen()
@@ -490,12 +845,19 @@ class ProblemScreen(Screen):
 
     def action_edit(self):
         err = open_in_editor(self.pdir / "solution.py")
-        self.notify(err or "Opened solution.py in VS Code. Save, then press t here.", severity="error" if err else "information")
+        self.notify(err or "Opened solution.py in VS Code. Save, then press t here.",
+                    severity="error" if err else "information")
 
     def action_answers(self):
-        ans = ensure_answers(self.pdir)
-        err = open_in_editor(ans)
+        err = open_in_editor(ensure_answers(self.pdir))
         self.notify(err or "Opened answers.md. It's committed with your solution and reviewed.",
+                    severity="error" if err else "information")
+
+    def action_notes(self):
+        err = open_in_editor(ensure_notes(self.pdir))
+        self.query_one("#tabs", TabbedContent).active = "notes"
+        self.refresh_notes()
+        self.notify(err or "Opened notes.md in VS Code. The Notes tab refreshes when you open it.",
                     severity="error" if err else "information")
 
     def action_goto_custom(self):
@@ -510,6 +872,23 @@ class ProblemScreen(Screen):
         self.query_one("#custom-input", TextArea).load_text(format_args(ex[self.example_idx]))
         self.notify(f"Loaded example {self.example_idx + 1} of {len(ex)}")
 
+    def action_copy_fail(self):
+        if not self.last_fail:
+            self.notify("No failing case yet. Run the tests first (t or v).")
+            return
+        level, label, idx, test, _ = self.last_fail
+        self.query_one("#custom-input", TextArea).load_text(format_args(test["input"]))
+        self.query_one("#tabs", TabbedContent).active = "custom"
+        self.query_one("#custom-input", TextArea).focus()
+        self.notify(f"Copied level {level} {label} #{idx + 1} into Custom. Shrink it, then ctrl+r.")
+
+    def action_toggle_diff(self):
+        if self.query_one("#tabs", TabbedContent).active != "snapshots":
+            return
+        self.snap_diff = not self.snap_diff
+        self.show_snapshot(self.snap_selected)
+        self.notify("Snapshot view: diff vs previous level" if self.snap_diff else "Snapshot view: full code")
+
     def action_push(self):
         self.app.git_push()
 
@@ -519,7 +898,8 @@ class ProblemScreen(Screen):
                 runner.mark_bad(self.meta, reason)
                 self.notify("Marked as bad. Push to make it stick.")
                 self.update_status()
-        self.app.push_screen(ReasonModal(), done)
+        self.app.push_screen(InputModal("Why is this problem broken? (it will be excluded from your stats)",
+                                        "e.g. level 3 statement contradicts example 2"), done)
 
     def on_button_pressed(self, event):
         if event.button.id == "run-custom":
@@ -533,6 +913,83 @@ class ProblemScreen(Screen):
     def action_visible(self):
         self.start_tests(visible_only=True)
 
+    # ---- timed mode
+    def load_timer(self):
+        try:
+            return json.loads(self.timer_path().read_text())
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    def timer_text(self):
+        t = self.load_timer()
+        if not t:
+            return ""
+        left = int(t["start"] + t["minutes"] * 60 - time.time())
+        if left <= 0:
+            return f"[b {RED}]⏱ time's up[/]"
+        colour = CYAN if left > 900 else YELLOW if left > 300 else RED
+        return f"[b {colour}]⏱ {left // 60:02d}:{left % 60:02d}[/] [{DIM}]timed mode · ctrl+t to stop[/]"
+
+    def action_timer(self):
+        if self.load_timer():
+            self.finish_timer(stopped=True)
+            return
+
+        def start(value):
+            if value is None:
+                return
+            try:
+                minutes = int(value)
+                assert 5 <= minutes <= 300
+            except (ValueError, AssertionError):
+                self.notify("Enter minutes between 5 and 300.", severity="error")
+                return
+            _, passed = runner.current_level(self.meta)
+            self.timer_path().write_text(json.dumps({"start": int(time.time()), "minutes": minutes,
+                                                     "levels_at_start": passed}))
+            self.notify(f"Timed mode: {minutes} minutes, starting now. The clock keeps running if you close the TUI.",
+                        timeout=6)
+            self.update_status()
+        self.app.push_screen(InputModal(
+            f"[b {YELLOW}]Timed mode[/]: minutes for the whole problem (a CodeSignal-style OA is 70-90)",
+            value=str(DEFAULT_TIMED_MINUTES)), start)
+
+    def finish_timer(self, stopped=False):
+        t = self.load_timer()
+        if not t:
+            return
+        deadline = t["start"] + t["minutes"] * 60
+        end = min(int(time.time()), deadline)
+        rec = runner.problem_record(self.meta) or {}
+        ts = rec.get("level_pass_ts") or {}
+        pre = self.meta.get("prefilled_levels", 0)
+        at_end = max(pre, max([int(k) for k, v in ts.items() if v <= deadline] + [0]))
+        session = {"start": t["start"], "minutes": t["minutes"], "end": end,
+                   "levels_at_start": t["levels_at_start"], "levels_at_end": at_end, "stopped_early": stopped}
+        runner.record_timed_session(self.meta, session)
+        try:
+            self.timer_path().unlink()
+        except OSError:
+            pass
+        used = (end - t["start"]) // 60
+        title = "Timed session stopped" if stopped else ("Finished in time" if at_end >= self.meta["levels"] else "Time's up")
+        self.app.bell()
+        self.app.push_screen(LogModal(title, [
+            f"Used [b {YELLOW}]{used}[/] of {t['minutes']} minutes.",
+            f"Levels passed: [b {GREEN}]{t['levels_at_start']} → {at_end}[/] of {self.meta['levels']}.",
+            f"[{DIM}]Saved to this problem's History tab.[/]"]))
+        self.update_status()
+        self.refresh_history()
+
+    def tick(self):
+        t = self.load_timer()
+        if not t:
+            return
+        if time.time() >= t["start"] + t["minutes"] * 60 or self.complete():
+            self.finish_timer()
+        else:
+            self.update_status()
+
     # ---- test runs
     def start_tests(self, visible_only):
         if self.busy:
@@ -542,9 +999,9 @@ class ProblemScreen(Screen):
         self.query_one("#tabs", TabbedContent).active = "run"
         log = self.query_one("#run-log", RichLog)
         log.clear()
-        cur, passed = runner.current_level(self.meta)
-        log.write(f"[b]{'Examples only' if visible_only else 'Full run'}[/b]: levels 1..{cur} "
-                  f"(time limit {self.meta['time_limit_s']}s per test)")
+        cur, _ = runner.current_level(self.meta)
+        log.write(gradient(f"▶ {'EXAMPLES ONLY' if visible_only else 'FULL RUN'}  levels 1..{cur}  "
+                           f"(limit {self.meta['time_limit_s']}s per test)", [CYAN, MAGENTA, PINK], "bold"))
         self.run_tests_worker(cur, visible_only, log)
 
     @work(thread=True, exclusive=True, group="tests")
@@ -552,36 +1009,66 @@ class ProblemScreen(Screen):
         write = lambda s: self.app.call_from_thread(log.write, s)  # noqa: E731
         try:
             def on_level(entry):
-                colour = "green" if entry["ok"] else "red"
-                write(f"  [{colour}]{escape(runner.format_level(entry))}[/{colour}]")
+                colour, icon = (GREEN, "✓") if entry["ok"] else (PINK, "✗")
+                write(f"  [{colour}]{icon} {escape(runner.format_level(entry))}[/]")
             result = runner.evaluate(self.pdir, self.meta, target, visible_only, on_level=on_level)
+            self.last_fail = result["first_fail"]
             if result["first_fail"]:
                 write("")
-                write(escape(runner.format_failure(self.meta, *result["first_fail"])))
+                for part in self.failure_renderables(result["first_fail"]):
+                    write(part)
             if visible_only:
-                write("\n[dim]Examples only: not logged.[/dim]")
+                write(f"\n[{DIM}]Examples only: not logged.[/]")
                 return
             if result["consecutive"] == target:
-                write(f"\n[green b]Levels 1..{target} pass.[/green b]")
-            rec = runner.record_run(self.meta, result["consecutive"])
+                write(Text("\n") + gradient(f"★ LEVELS 1..{target} PASS ★", [YELLOW, ORANGE, PINK], "bold"))
+            rec = runner.record_run(self.meta, result["consecutive"], self.pdir, result)
             for msg in runner.after_run_messages(self.meta, rec, result["consecutive"], target, self.pdir):
                 write(escape(msg))
             self.app.call_from_thread(self.after_record)
         except Exception as e:  # noqa: BLE001
-            write(f"[red]runner error: {escape(repr(e))}[/red]")
+            write(f"[{RED}]runner error: {escape(repr(e))}[/]")
         finally:
             self.busy = False
 
+    def failure_renderables(self, ff):
+        level, label, idx, test, r = ff
+        out = [f"[b {PINK}]✗ first failure[/]  level {level} {label} #{idx + 1}  [{ORANGE}]{r['status']}[/]"]
+        if r["error"]:
+            out.append(f"  [{ORANGE}]{escape(r['error'])}[/]")
+        class_mode = self.meta.get("mode") == "class"
+        if class_mode and isinstance(r["got"], list):
+            ops, exp, got = test["input"], test["expected"], r["got"]
+            bad = runner.first_op_mismatch(self.meta, got, exp)
+            lo = max(0, bad - 4)
+            out.append(f"  [{DIM}]ops {lo}..{bad} of {len(ops)}:[/]")
+            for i in range(lo, min(bad + 1, len(ops))):
+                mark = f"[{PINK}]»[/]" if i == bad else " "
+                res = escape(runner.short(got[i], 80)) if i < len(got) else "<missing>"
+                out.append(f"   {mark} {i}: {escape(runner.short(ops[i], 100))} [{DIM}]→[/] {res}")
+        else:
+            out.append(f"  [{DIM}]input:[/] {escape(runner.short(test['input'], 300))}")
+        if r["status"] == "fail":
+            out.append(diff_table(r["got"], test["expected"], self.meta, ops=test["input"] if class_mode else None))
+        elif r["status"] == "tle" and r["got"] is not None:
+            out.append(f"  [{DIM}]returned (too slowly):[/] {escape(runner.short(r['got'], 200))}")
+        if r.get("stdout"):
+            out.append(f"  [{CYAN}]your prints:[/]")
+            out += [f"    {escape(ln)}" for ln in r["stdout"].rstrip().splitlines()[:20]]
+        out.append(f"[{DIM}]press [b {CYAN}]x[/] to copy this input into Custom[/]")
+        return out
+
     def after_record(self):
         self.update_status()
+        self.refresh_history()
+        self.refresh_snapshots()
         tabs = self.query_one("#tabs", TabbedContent)
         if self.complete() and not self.query("#reference"):
-            tabs.add_pane(self.reference_pane(), after="solution")
+            tabs.add_pane(self.reference_pane(), after="history")
             self.notify("Problem complete: the Reference tab is now available.", timeout=6)
-        new_top = self.unlocked()
-        for lv in range(self.shown_levels + 1, new_top + 1):
+        for lv in range(self.shown_levels + 1, self.unlocked() + 1):
             tabs.add_pane(self.level_pane(lv), after=f"level-{lv - 1}")
-            self.notify(f"Level {lv} unlocked. It's in the Level {lv} tab.", timeout=6)
+            self.notify(f"Level {lv} unlocked: see the Lv{lv} tab.", timeout=6)
 
     # ---- custom input
     def action_custom(self):
@@ -594,7 +1081,7 @@ class ProblemScreen(Screen):
         try:
             inp = json.loads(text)
         except json.JSONDecodeError as e:
-            log.write(f"[red]Not valid JSON:[/red] {escape(str(e))}")
+            log.write(f"[{RED}]Not valid JSON:[/] {escape(str(e))}")
             return
         try:
             self.custom_path().write_text(text)
@@ -602,12 +1089,12 @@ class ProblemScreen(Screen):
             pass
         self.busy = True
         self.query_one("#tabs", TabbedContent).active = "custom"
-        log.write("[dim]running...[/dim]")
+        log.write(f"[{DIM}]running...[/]")
         self.run_custom_worker(inp, log, self.unlocked())
 
     @work(thread=True, exclusive=True, group="tests")
     def run_custom_worker(self, inp, log, level):
-        lines = []
+        parts = []
         try:
             valid, why = False, ""
             try:
@@ -621,77 +1108,93 @@ class ProblemScreen(Screen):
             if valid:
                 ref = runner.run_one(self.pdir, self.pdir / "_ref" / "reference.py", self.meta, inp)
                 if "error" in ref:
-                    why = f"reference couldn't run this input: {ref['error']}"
-                    valid = False
+                    why, valid = f"reference couldn't run this input: {ref['error']}", False
                 else:
                     expected = ref["out"]
-            lines += self.describe_custom(mine, expected, valid, why)
+            parts = self.describe_custom(inp, mine, expected, valid, why)
         except Exception as e:  # noqa: BLE001
-            lines.append(f"[red]error: {escape(repr(e))}[/red]")
+            parts = [f"[{RED}]error: {escape(repr(e))}[/]"]
         finally:
             def show():
                 log.clear()
-                for ln in lines:
-                    log.write(ln)
+                for p in parts:
+                    log.write(p)
                 self.busy = False
             self.app.call_from_thread(show)
 
-    def describe_custom(self, mine, expected, valid, why):
-        lines = []
-        limit = self.meta["time_limit_s"]
+    def describe_custom(self, inp, mine, expected, valid, why):
+        out = []
         t = mine.get("elapsed")
-        timing = f"{t * 1000:.1f} ms" if t is not None else "n/a"
+        timing = f"[{DIM}]{t * 1000:.1f} ms[/]" if t is not None else ""
+        class_mode = self.meta.get("mode") == "class"
         if mine.get("timeout"):
-            lines.append(f"[red b]Time limit exceeded[/red b] ({escape(mine.get('error') or '')}, limit {limit}s)")
+            out.append(f"[b {RED}]⏱ Time limit exceeded[/] {escape(mine.get('error') or '')} "
+                       f"[{DIM}](limit {self.meta['time_limit_s']}s)[/]")
         elif "error" in mine:
-            lines.append(f"[red b]Runtime error[/red b]: {escape(mine['error'])}")
-        if "out" in mine and valid:
-            class_mode = self.meta.get("mode") == "class"
+            out.append(f"[b {RED}]✗ Runtime error[/] {escape(mine['error'])}")
+        if "out" in mine and valid and not mine.get("timeout"):
             ok = runner.equal(mine["out"], expected, self.meta.get("compare", "exact"), class_mode)
-            verdict = "[green b]Matches expected[/green b]" if ok else "[red b]Differs from expected[/red b]"
-            if not mine.get("timeout"):
-                lines.append(f"{verdict}   ({timing})")
-            if not ok and class_mode and isinstance(mine["out"], list) and isinstance(expected, list):
-                i = runner.first_op_mismatch(self.meta, mine["out"], expected)
-                lines.append(f"first difference at op {i}")
+            out.append((f"[b {GREEN}]✓ Matches expected[/]" if ok else f"[b {PINK}]✗ Differs from expected[/]")
+                       + f"   {timing}")
+            if not ok:
+                out.append(diff_table(mine["out"], expected, self.meta, ops=inp if class_mode else None))
         if not valid:
-            lines.append(f"[yellow]No expected output[/yellow]: {escape(why)}" +
-                         (f"   ({timing})" if "out" in mine else ""))
+            out.append(f"[{ORANGE}]No expected output:[/] {escape(why)}   {timing}")
         if "out" in mine:
-            lines += ["", "[b]Your output[/b]", escape(pretty(mine["out"]))]
+            out += ["", f"[b {CYAN}]Your output[/]", escape(pretty(mine["out"]))]
         if valid:
-            lines += ["", "[b]Expected[/b]", escape(pretty(expected))]
+            out += ["", f"[b {CYAN}]Expected[/]", escape(pretty(expected))]
         if mine.get("stdout"):
-            lines += ["", "[b]Your prints[/b]", escape(mine["stdout"].rstrip())]
-        return lines
+            out += ["", f"[b {CYAN}]Your prints[/]", escape(mine["stdout"].rstrip())]
+        return out
 
 
 # --------------------------------------------------------------------------
 # app
 # --------------------------------------------------------------------------
 class PracticeApp(App):
-    TITLE = "coding-practice"
+    TITLE = "CODING // PRACTICE"
     CSS = """
-    #problems { width: 2fr; }
-    #dash-wrap { width: 1fr; min-width: 44; border-left: solid $primary-darken-2; padding: 0 1; }
-    #status { padding: 0 1; height: auto; background: $boost; }
+    Screen { background: $background; }
+    Header { background: $panel; color: $secondary; text-style: bold; }
+    Footer { background: $panel; }
+    #banner { height: auto; padding: 1 2 0 2; background: $surface; }
+    #home-body { height: 1fr; }
+    #problems { width: 2fr; background: $background; }
+    #dash-wrap { width: 1fr; min-width: 52; border-left: tall $primary; padding: 0 1; background: $surface; }
+    DataTable > .datatable--header { background: $panel; color: $secondary; text-style: bold; }
+    DataTable > .datatable--even-row { background: $surface; }
+    DataTable > .datatable--cursor { background: $primary 60%; text-style: bold; }
+    #status { padding: 0 1; height: auto; background: $panel; border-bottom: tall $primary; }
     #tabs { height: 1fr; }
     #tabs > ContentSwitcher { height: 1fr; }
     TabPane { height: 1fr; }
+    Tabs { background: $surface; }
+    Tab { color: $text-muted; }
+    Tab.-active { color: $accent; text-style: bold; }
+    Underline > .underline--bar { color: $primary; background: $panel; }
+    TabPane VerticalScroll { padding: 0 1; }
+    Markdown { background: $background; }
     #custom-box { height: 1fr; }
-    #custom-help { padding: 0 1; color: $text-muted; width: 100%; height: auto; }
-    #custom-input { height: 12; }
+    #custom-help { padding: 0 1; width: 100%; height: auto; }
+    #custom-input { height: 12; border: round $secondary; }
+    #custom-input:focus { border: round $accent; }
     #custom-buttons { height: auto; }
     #custom-buttons Button { margin: 0 1 0 0; }
-    #custom-log { height: 1fr; border: round $primary-darken-2; }
-    #run-log { height: 1fr; }
+    #custom-log, #run-log { height: 1fr; border: round $primary; background: $background; }
+    #snap-list { width: 28; border: round $secondary; }
+    #snap-view { border: round $primary; }
+    #history-table { height: auto; max-height: 30; }
+    #timed-summary { height: auto; padding: 1 0; }
     #modal { width: 90; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: thick $primary; }
     #modal-log { height: auto; max-height: 30; }
-    ModalScreen { align: center middle; }
-    TabPane VerticalScroll { padding: 0 1; }
+    ModalScreen { align: center middle; background: $background 70%; }
+    Button.-primary { background: $primary; color: $background; text-style: bold; }
     """
 
     def on_mount(self):
+        self.register_theme(SYNTHWAVE)
+        self.theme = "synthwave84"
         self.push_screen(HomeScreen())
 
     @work(thread=True, exclusive=True, group="git")
@@ -723,10 +1226,9 @@ class PracticeApp(App):
         if code == 0:
             self.notify(f"{what}: done")
         else:
-            self.push_screen(LogModal(f"{what} failed", out.splitlines()))
-        screen = self.screen
-        if isinstance(screen, HomeScreen):
-            screen.action_refresh()
+            self.push_screen(LogModal(f"{what} failed", [escape(x) for x in out.splitlines()]))
+        if isinstance(self.screen, HomeScreen):
+            self.screen.action_refresh()
 
 
 if __name__ == "__main__":

@@ -18,15 +18,21 @@ Problem screen:
 | key | action |
 |---|---|
 | `e` | open `solution.py` in VS Code |
-| `t` | run tests for your current level (plus all earlier levels), logged to progress.json; new level tabs appear when you unlock them |
+| `t` | run tests for your current level (plus all earlier levels), logged; new level tabs appear when you unlock them |
 | `v` | run only the visible examples (not logged) |
-| `c` | custom input tab: edit a JSON input, `ctrl+r` runs it against your solution and, if the input satisfies your current level's constraints, against the reference to show the expected output. Your `print()` output is shown too. `n` loads the examples |
-| `a` | open `answers.md` (pre-filled with the follow-up questions) in VS Code |
-| `p` | commit + push your solution, answers and progress |
+| `x` | copy the last failing test's input into the Custom tab, to shrink it and poke at it |
+| `c` / `ctrl+r` | Custom tab / run it: your output vs the reference's expected output (when the input satisfies your current level's constraints), with a diff, timing and your `print()` output. `n` loads the examples |
+| `o` | open `notes.md` (a planning template) in VS Code; shown in the Notes tab |
+| `ctrl+t` | timed mode: start a countdown for the whole problem (default 90 minutes, CodeSignal-style); press again to stop. Results go to the History tab |
+| `a` | open `answers.md` (pre-filled with the follow-up questions) |
+| `p` | commit + push your solution, notes, answers, snapshots and progress |
+| `d` | in Snapshots: toggle full code / diff against the previous level |
 | `b` | mark the problem as broken |
-| `[` / `]` | previous / next tab; `esc` leaves the input box, then goes back |
+| `[` / `]` | previous / next tab; `esc` leaves an input box, then goes back |
 
-Tabs: unlocked levels, Theory (when present), Run, Custom input, Follow-ups (with your answers), Solution (your current `solution.py`, read-only and syntax-highlighted; it reloads whenever you open the tab), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written). Solved problems stay in the list, so you can reopen any of them; `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
+Tabs: unlocked levels, Theory (when present), Run, Custom, Notes, Solution (your current code, read-only), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, plus timed sessions), Follow-ups (with your answers), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
+
+Failures show a table of exactly where your output differs from the expected one (keys, indices or class-mode ops), instead of two long JSON blobs. The home dashboard has your tier, a daily streak and a 16-week activity calendar. Solved problems stay in the list; `f` filters it, and `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
 
 ## Solving from the command line
 

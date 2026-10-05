@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 *.tmp
 problems/*/.custom_input.json
+problems/*/.timer.json

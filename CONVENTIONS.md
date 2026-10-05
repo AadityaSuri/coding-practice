@@ -68,7 +68,7 @@ Review the user's passing `solution.py` the way a strong interviewer at Stripe o
 - **Verdict**: one or two sentences, like an interviewer's write-up.
 - **Complexity**: per level, their time complexity vs what the constraints needed; anything that passed only because the tests weren't adversarial.
 - **Correctness risks**: edge cases the tests didn't force but a real system would hit.
-- **Structure and readability**: decomposition, naming, data modelling, duplicated logic, how well the design absorbed later levels (did level N force a rewrite?).
+- **Structure and readability**: decomposition, naming, data modelling, duplicated logic, how well the design absorbed later levels (did level N force a rewrite?). If `snapshots/level<N>.py` exist, compare them: point out where an early decision made a later level painful, or where the design absorbed a new level cleanly. If `notes.md` exists, compare the planned approach with what they built. `progress.json` has their run history (`runs`) and timed sessions (`timed_sessions`); mention them only when telling (e.g. many failed runs on one level).
 - **Python**: idioms that would make the code shorter or clearer (collections, bisect, heapq, dataclasses, generators).
 - **Design follow-ups**: if `answers.md` exists, respond to each answer: what's right, what's missing, what an interviewer would push on next. If it doesn't, list the follow-up questions as still open.
 - **One thing to practise next.**
@@ -132,7 +132,7 @@ _ref/bugs.md              bug-squash only: the planted bugs
 harness.py                only for mode=custom
 ```
 
-User-created later: `answers.md` (their follow-up answers). Added by the scheduled run later: `REVIEW.md`.
+User-created later: `answers.md` (their follow-up answers), `notes.md` (their planning notes), `snapshots/level<N>.py` (their solution when each level first passed). Added by the scheduled run later: `REVIEW.md`.
 
 `meta.json`:
 
