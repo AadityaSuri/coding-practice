@@ -1,6 +1,6 @@
 # coding-practice
 
-Systems-flavoured, multi-level coding problems (billing engines, KV stores, buffer pools, batching schedulers, log processors...) generated on a schedule: Mon/Wed/Sat, around 1pm Pacific. Each problem has 3-5 levels that extend the same single-file solution, like a progressive interview round. Theme, format and difficulty come from your history in `progress.json`; every problem is written from scratch.
+Systems-flavoured, multi-level coding problems (billing engines, KV stores, buffer pools, batching schedulers, log processors...) generated on a schedule: Wednesdays and Saturdays, around 1pm Pacific. Each problem has 3-5 levels that extend the same single-file solution, like a progressive interview round. Theme, format and difficulty come from your history in `progress.json`; every problem is written from scratch.
 
 ## Terminal UI (recommended)
 

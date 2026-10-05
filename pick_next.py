@@ -195,7 +195,7 @@ RATED_EASY, RATED_HARD = 2, 4
 HINT_PENALTY, MAX_HINT_PENALTY = 0.1, 0.3
 # Topic requests (pick_next.py --request "..." / TUI n on the home screen).
 REQUESTS = ROOT / "requests.json"
-SCHEDULE_DAYS = (0, 2, 5)      # Mon/Wed/Sat, matching the scheduled task (used for nudge counts)
+SCHEDULE_DAYS = (2, 5)         # Wed/Sat, matching the scheduled task (used for nudge counts)
 SCHEDULE_TIME = (12, 53)       # local time of the scheduled run
 SKIPPED_DATES = {"2026-10-05"}  # one-off skipped runs
 
