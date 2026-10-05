@@ -29,13 +29,14 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 from textual import work
+from textual.actions import SkipAction
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Markdown, OptionList, RichLog,
-                             Static, Tab, TabbedContent, TabPane, TextArea)
+                             Static, Tab, TabbedContent, TabPane, Tabs, TextArea)
 
 import pick_next
 import runner
@@ -625,6 +626,14 @@ class ProblemScreen(Screen):
         Binding("b", "bad", "Mark bad", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
+        # priority so they keep working after clicking into a pane; skipped inside text inputs
+        Binding("left", "tab_keys(-1)", "Prev tab", show=False, priority=True),
+        Binding("right", "tab_keys(1)", "Next tab", show=False, priority=True),
+        # when the tab bar has focus, up/down/page keys scroll the active tab's content
+        Binding("down", "scroll_pane(3)", show=False),
+        Binding("up", "scroll_pane(-3)", show=False),
+        Binding("pagedown", "scroll_pane(20)", show=False),
+        Binding("pageup", "scroll_pane(-20)", show=False),
     ]
 
     def __init__(self, pdir):
@@ -881,11 +890,29 @@ class ProblemScreen(Screen):
             return
         self.app.pop_screen()
 
+    def action_scroll_pane(self, dy):
+        tabs = self.query_one("#tabs", TabbedContent)
+        try:
+            pane = tabs.get_pane(tabs.active)
+        except Exception:  # noqa: BLE001
+            return
+        for w in pane.query("*"):
+            if w.display and (w.allow_vertical_scroll or isinstance(w, RichLog)):
+                w.scroll_relative(y=dy, animate=False)
+                return
+
+    def action_tab_keys(self, step):
+        if isinstance(self.focused, (TextArea, Input)):
+            raise SkipAction()  # let the editor move its cursor
+        self.action_tab(step)
+
     def action_tab(self, step):
         tabs = self.query_one("#tabs", TabbedContent)
         prefix = "--content-tab-"
         ids = [t.id[len(prefix):] for t in tabs.query(Tab) if t.id and t.id.startswith(prefix)]
         if tabs.active in ids:
+            # focus the tab bar first: a focused widget inside the old pane would pull it back
+            tabs.query_one(Tabs).focus()
             tabs.active = ids[(ids.index(tabs.active) + step) % len(ids)]
 
     def action_edit(self):

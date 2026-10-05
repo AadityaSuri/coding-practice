@@ -30,7 +30,8 @@ Problem screen:
 | `p` | commit + push your solution, notes, answers, snapshots and progress |
 | `d` | in Snapshots: toggle full code / diff against the previous level |
 | `b` | mark the problem as broken |
-| `[` / `]` | previous / next tab; `esc` leaves an input box, then goes back |
+| `←` / `→` (or `[` / `]`) | previous / next tab, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
+| `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
 Tabs: unlocked levels, Theory (when present), Run, Custom, Notes, Solution (your current code, read-only), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, plus timed sessions), Follow-ups (with your answers), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 
