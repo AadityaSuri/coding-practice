@@ -216,6 +216,7 @@ def _record(data, meta):
     now = int(time.time())
     return data["problems"].setdefault(meta["id"], {
         "id": meta["id"], "theme": meta["theme"], "tier": meta["tier"],
+        "format": meta.get("format", "build"), "prefilled": meta.get("prefilled_levels", 0),
         "levels_total": meta["levels"], "levels_passed": 0, "attempts": 0,
         "first_run_ts": now, "last_ts": now, "level_pass_ts": {},
         "secs_to_full_pass": None, "bad": False,
@@ -223,8 +224,9 @@ def _record(data, meta):
 
 
 def current_level(meta):
+    """First level not yet passed. Levels given as already-working code (extend/callback) count as passed."""
     rec = _load_progress()["problems"].get(meta["id"])
-    passed = rec["levels_passed"] if rec else 0
+    passed = max(rec["levels_passed"] if rec else 0, meta.get("prefilled_levels", 0))
     return min(passed + 1, meta["levels"]), passed
 
 
@@ -290,14 +292,20 @@ def main():
     if not 1 <= target <= meta["levels"]:
         sys.exit(f"level must be 1..{meta['levels']}")
 
-    print(f"{meta['title']}  [{meta['theme']}, tier {meta['tier']}/5]  testing levels 1..{target} of {meta['levels']}")
+    fmt = meta.get("format", "build")
+    print(f"{meta['title']}  [{meta['theme']}, tier {meta['tier']}/5, {fmt}]  "
+          f"testing levels 1..{target} of {meta['levels']}")
+    if (pdir / "THEORY.md").exists() and passed_before <= meta.get("prefilled_levels", 0):
+        print("  (this problem has a THEORY.md: read it before starting)")
     sol = pdir / "solution.py"
     first_fail = None
-    all_ok = True
+    consecutive = 0          # highest L such that levels 1..L all pass
+    chain_ok = True
     for lvl in range(1, target + 1):
         suite = load_level(pdir, lvl)
         parts = [("visible", suite["visible"])] + ([] if args.visible else [("hidden", suite["hidden"])])
         line = []
+        level_ok = True
         for label, tests in parts:
             res = run_tests(pdir, sol, meta, tests)
             ok = sum(r["status"] == "pass" for r in res)
@@ -305,10 +313,13 @@ def main():
                      if any(r["status"] == s for r in res)]
             line.append(f"{label} {ok}/{len(tests)}" + (f" ({', '.join(extra)})" if extra else ""))
             if ok < len(tests):
-                all_ok = False
+                level_ok = False
                 if first_fail is None:
                     i = next(i for i, r in enumerate(res) if r["status"] != "pass")
                     first_fail = (lvl, label, i, tests[i], res[i])
+        chain_ok = chain_ok and level_ok
+        if chain_ok:
+            consecutive = lvl
         print(f"  level {lvl}: " + "   ".join(line))
 
     if first_fail:
@@ -317,7 +328,7 @@ def main():
     if args.visible:
         return
 
-    if all_ok:
+    if consecutive == target:
         print(f"\nLevels 1..{target} pass.")
     if args.no_record:
         return
@@ -325,21 +336,28 @@ def main():
     data = _load_progress()
     rec = _record(data, meta)
     rec["attempts"] += 1
-    rec["last_ts"] = int(time.time())
-    if all_ok and target > rec["levels_passed"]:
-        for lvl in range(rec["levels_passed"] + 1, target + 1):
-            rec["level_pass_ts"][str(lvl)] = int(time.time())
-        rec["levels_passed"] = target
-        if target == meta["levels"] and rec["secs_to_full_pass"] is None:
-            rec["secs_to_full_pass"] = int(time.time()) - rec["first_run_ts"]
+    now = int(time.time())
+    rec["last_ts"] = now
+    if consecutive > rec["levels_passed"]:
+        for lvl in range(rec["levels_passed"] + 1, consecutive + 1):
+            rec["level_pass_ts"].setdefault(str(lvl), now)
+        rec["levels_passed"] = consecutive
+        if consecutive == meta["levels"] and rec["secs_to_full_pass"] is None:
+            rec["secs_to_full_pass"] = now - rec["first_run_ts"]
     _save_progress(data)
 
-    if all_ok and target < meta["levels"] and rec["levels_passed"] >= target:
-        print(f"Level {target + 1} unlocked: open level{target + 1}.md")
-    elif rec["levels_passed"] == meta["levels"]:
+    rel = Path(args.problem_dir).as_posix().rstrip("/")
+    if rec["levels_passed"] == meta["levels"]:
         print("Problem complete.")
-    print(f"logged: attempt {rec['attempts']}, levels passed {rec['levels_passed']}/{meta['levels']}. "
-          f"Commit and push progress.json.")
+        if (pdir / "followups.md").exists():
+            print("Design follow-ups: see followups.md; write your answers in answers.md (reviewed with your code).")
+        print(f"Commit your work so it can be reviewed and reused:\n  git add {rel} progress.json && "
+              f"git commit -m 'solve {meta['id']}' && git push")
+    else:
+        if consecutive == target and target < meta["levels"]:
+            print(f"Level {target + 1} unlocked: open level{target + 1}.md")
+        print(f"logged: attempt {rec['attempts']}, levels passed {rec['levels_passed']}/{meta['levels']}. "
+              f"Commit and push progress.json (and your solution.py).")
 
 
 if __name__ == "__main__":

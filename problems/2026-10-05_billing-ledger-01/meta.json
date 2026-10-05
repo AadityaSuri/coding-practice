@@ -4,13 +4,21 @@
   "theme": "billing-ledger",
   "tier": 2,
   "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": false,
   "mode": "function",
   "entry": "compute_bills",
   "efficiency_level": 3,
   "time_limit_s": 3,
   "compare": "exact",
   "summary": "Compute monthly bills from subscriptions, unordered mid-month plan changes with per-segment proration, graduated usage tiers, and a deduplicated, partly malformed usage feed.",
-  "skills": ["parsing", "hash-maps", "sorting", "simulation"],
+  "skills": [
+    "parsing",
+    "hash-maps",
+    "sorting",
+    "simulation"
+  ],
   "created": "2026-10-05",
   "variant_of": null
 }

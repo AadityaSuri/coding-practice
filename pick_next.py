@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Decide the spec for the next problem from your history in progress.json.
 
-Prints JSON: theme, tier, variant_of, reason, avoid_skills. It never picks problem
+Prints JSON: theme, tier, format, core_skill, variant_of/callback_of, reason, avoid_skills. It never picks problem
 text: the scheduled run writes a brand-new problem for the spec.
 
 Usage:
@@ -27,6 +27,11 @@ Core skill: a data structure / algorithm (SKILLS) the problem should lean on,
   the last SKILL_LOOKBACK problems and skills you score poorly on. SKILLS is a
   starting toolbox, not a limit: OPEN_SKILL_SHARE of picks are "open", and the
   generator picks any technique that fits, listed or not.
+
+Format: build by default; FORMAT_SHARES of picks are bug-squash or extend (never two
+  non-build formats in a row). Every CALLBACK_GAP_DAYS or so, a callback extends one of
+  your fully-solved problems from at least CALLBACK_MIN_AGE_DAYS ago, starting from your
+  own committed solution.py.
 
 Theme:
   1. Variant: a resolved problem scoring < VARIANT_BELOW, older than VARIANT_AFTER_DAYS,
@@ -70,6 +75,21 @@ THEMES = {
     "games-engines": "game/simulation engines: board state, move validation, win detection, turn systems, replays",
     "geo-routing": "maps and logistics: grid/city graphs, routing, nearest facility, delivery batching, fleet dispatch",
     "marketplace": "matching and ranking: order books, ride/driver matching, auctions, leaderboards, voting",
+    "llm-serving": "LLM inference infra: paged KV-cache block allocation, continuous batching with token budgets, prefix caches, speculative decoding accounting, request routing",
+    "db-internals": "database internals: buffer pools and page replacement, B-tree pages, MVCC visibility, WAL checkpoints, join planning, lock managers",
+    "os-internals": "OS internals: process schedulers, page tables/TLB, virtual memory, file descriptor tables, disk/IO schedulers, signals",
+    "interpreters-runtimes": "interpreters and runtimes: stack/bytecode VMs, garbage collection, scopes and closures, tiny type checkers, macro expansion",
+    "version-control": "version control: commit DAGs, merge base, blame, three-way merge with conflicts, rebase, packfile-style dedup",
+    "search-indexing": "search: inverted indexes, phrase and prefix queries, ranking, autocomplete, typo tolerance, index merging",
+    "observability": "metrics and alerting: rollups and downsampling, percentiles, alert rules with hysteresis and silences, trace assembly",
+    "realtime-embedded": "real-time and embedded systems: message buses with deadlines, bus arbitration, sensor fusion with timestamps, watchdogs, control loops",
+    "media-pipelines": "media and codecs: frame reference buffers, rate-control budgets, segment packaging, playlist/manifest generation, jitter buffers",
+    "collab-editing": "collaborative editing: operational transforms, text CRDTs, presence and cursors, undo in multi-user documents",
+    "messaging-queues": "message brokers: partitions, consumer groups and offsets, retention and compaction, dead-letter queues, delivery guarantees",
+    "cloud-infra": "cloud control planes: autoscaling, load balancer health checks, canary/rolling deploys, placement and bin packing, quotas",
+    "security-auth": "auth and security: permission inheritance and ACLs, token/session validation, audit logs, secret rotation, policy evaluation",
+    "data-pipelines": "data/ML pipelines: incremental ETL, schema evolution, partitioned datasets, feature stores, backfills, dataset sharding",
+    "health-wellness": "health and wellness platforms: medication and reminder schedules, device readings with gaps, streaks and goals, timezone-aware routines",
 }
 
 # Core data structures / algorithms to rotate through, with the minimum tier at which each may be featured.
@@ -160,6 +180,15 @@ NOVELTY_BONUS = 1.0
 RECENT_PENALTY = 0.2
 RECENT_N = 3
 
+# Problem formats. "build" is the default: write the system from a stub.
+#   bug-squash: solution.py is a working-looking implementation with planted bugs.
+#   extend:     solution.py is a few hundred lines of existing code covering the first levels; add features.
+#   callback:   extends one of YOUR earlier fully-solved problems, starting from your own solution.py.
+FORMAT_SHARES = {"bug-squash": 0.12, "extend": 0.12}
+CALLBACK_MIN_AGE_DAYS = 14     # only problems you first ran at least this long ago
+CALLBACK_GAP_DAYS = 14         # at most one callback per this many days
+CALLBACK_CHANCE = 0.5          # when a callback is possible, how often to take it
+
 
 def load_progress():
     if PROGRESS.exists():
@@ -181,7 +210,9 @@ def load_metas():
 
 
 def score(rec):
-    return rec["levels_passed"] / max(1, rec["levels_total"])
+    """Fraction of the levels you had to do yourself (pre-written levels in extend/callback don't count)."""
+    pre = rec.get("prefilled", 0)
+    return max(0, rec["levels_passed"] - pre) / max(1, rec["levels_total"] - pre)
 
 
 def resolved(rec, now):
@@ -231,6 +262,32 @@ def tier_state(records, now):
     return tier, len(window), gap, log
 
 
+def days_between(a, b):
+    import datetime
+    return (datetime.date.fromisoformat(b) - datetime.date.fromisoformat(a)).days
+
+
+def solution_edited(pid):
+    d = PROBLEMS / pid
+    sol, starter = d / "solution.py", d / "_ref" / "starter.py"
+    return sol.is_file() and starter.is_file() and sol.read_text() != starter.read_text()
+
+
+def callback_candidate(rng, records, metas, now):
+    callbacks = [m for m in metas.values() if m.get("format") == "callback"]
+    if callbacks and days_between(max(m["created"] for m in callbacks), today()) < CALLBACK_GAP_DAYS:
+        return None
+    called = {m.get("callback_of") for m in callbacks}
+    cands = [r for r in records
+             if r["levels_passed"] >= r["levels_total"] and r["id"] not in called and r["id"] in metas
+             and now - r["first_run_ts"] >= CALLBACK_MIN_AGE_DAYS * 86400
+             and metas[r["id"]].get("format", "build") != "bug-squash"
+             and solution_edited(r["id"])]
+    if not cands or rng.random() >= CALLBACK_CHANCE:
+        return None
+    return rng.choice(cands)
+
+
 def theme_weights(records, now, recent_themes):
     weights, stats = {}, {}
     for t in THEMES:
@@ -264,10 +321,14 @@ def pick(rng, explain=False):
                        if resolved(r, now) and score(r) < VARIANT_BELOW and r["id"] not in varied
                        and now - r["first_run_ts"] >= VARIANT_AFTER_DAYS * 86400),
                       key=lambda r: r["first_run_ts"])
+    cb = None if (eligible and not recent_variant) else callback_candidate(rng, records, metas, now)
     if eligible and not recent_variant:
         r = eligible[0]
-        spec = {"theme": r["theme"], "tier": r["tier"], "variant_of": r["id"],
+        spec = {"theme": r["theme"], "tier": r["tier"], "variant_of": r["id"], "format": "build",
                 "reason": f"variant of {r['id']} (passed {r['levels_passed']}/{r['levels_total']} levels)"}
+    elif cb is not None:
+        spec = {"theme": cb["theme"], "tier": max(tier, cb["tier"]), "variant_of": None, "format": "callback",
+                "callback_of": cb["id"], "reason": f"callback: extend your solution to {cb['id']}"}
     else:
         weights, stats = theme_weights(records, now, recent_themes)
         if explain:
@@ -283,7 +344,16 @@ def pick(rng, explain=False):
         t = tier
         if tier < MAX_TIER and rng.random() < STRETCH_SHARE:
             t, why = tier + 1, why + "; stretch: one tier above current"
-        spec = {"theme": theme, "tier": t, "variant_of": None, "reason": why}
+        fmt = "build"
+        last_fmt = metas[ordered[-1]].get("format", "build") if ordered else "build"
+        if last_fmt == "build":
+            r = rng.random()
+            for name, share in FORMAT_SHARES.items():
+                if r < share:
+                    fmt = name
+                    break
+                r -= share
+        spec = {"theme": theme, "tier": t, "variant_of": None, "format": fmt, "reason": why}
 
     cap = tier_cap(today())
     if spec["tier"] > cap:

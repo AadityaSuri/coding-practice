@@ -4,7 +4,7 @@ The scheduled run reads this file and follows it exactly. Edit it to change how 
 
 ## What these problems are
 
-Practical, systems-flavoured coding problems in the style of progressive interview rounds (Stripe, OpenAI, Anthropic, Databricks, Baseten): you build a small piece of a real system — a billing engine, a KV store, a log aggregator, a scheduler — and each **level** adds requirements to the same code. They are not LeetCode puzzles:
+Practical, systems-flavoured coding problems in the style of progressive interview rounds: you build a small piece of a real system — a billing engine, a KV store, a buffer pool, a batching scheduler — and each **level** adds requirements to the same code. They are not LeetCode puzzles:
 
 - The difficulty comes from modelling state correctly, handling edge cases in a precise spec, and choosing the right data structure or algorithm. Conventional DS&A is welcome and expected — heaps, trees, tries, graphs (BFS/DFS, shortest paths, topological sort), union-find, binary search, intervals, prefix sums, DP — but always **inside the system**: the graph is a service dependency map or a city road network, the heap is a job queue or an order book, the binary search is over a version history or a time-ordered log. It should feel like low-level-design coding, never like a bare algorithm exercise with a story pasted on. No obscure contest algorithms.
 - `SKILLS` in `pick_next.py` is a starting toolbox, not a boundary. Any technique a real system would use is fair game: probabilistic structures, specialised trees, scheduling policies, consistency protocols, compression schemes, and so on. When the spec says `core_skill: "open"`, choose the technique yourself, ideally one not used recently, and tag it in `skills` (new tags are fine).
@@ -13,20 +13,55 @@ Practical, systems-flavoured coding problems in the style of progressive intervi
 - The scenario must be concrete and plausible. Names, fields and units read like a real system.
 - **Every problem is new.** IDEAS.md seeds and researched interview questions are inspiration for themes and mechanisms only. Never hand over a found question verbatim or a lightly reworded copy: invent a different scenario, combine mechanisms, change what the levels add, and write your own statement, numbers and examples. A reader who knows the source question should see a different problem.
 
+## Single-file scope
+
+Everything the user writes lives in **one file**, `solution.py`. Problems must be self-contained: no packages, no multi-module designs, no "write a whole codebase". A complete solution covering all levels should fit in roughly 80-300 non-blank lines; the validator fails anything over 450 lines in `_ref/reference.py` or in a starting `solution.py`. If a theme (DB or OS internals, an interpreter, a broker) would naturally be big, carve out one mechanism and simulate the rest in the input, e.g. pages arrive as a list of accesses rather than a real disk.
+
+## Theory files
+
+If solving the problem requires a concept that a strong generalist engineer wouldn't reliably know (MVCC visibility rules, clock-sweep page replacement, paged attention block tables, operational transforms, three-way merge semantics, vector clocks, token buckets with refill math, ...), write `THEORY.md` and set `meta.theory: true`:
+
+- Teach the concept, not the solution: what problem it solves in real systems, the core rules and invariants, a small worked example on different data from the problem, the common pitfalls, and the vocabulary used in the level files. About a 10-15 minute read.
+- Everything needed to solve the problem must be in `THEORY.md` plus the level files. Never require outside reading.
+- Don't write `THEORY.md` for things a working engineer knows (hash maps, heaps, BFS, LRU, binary search, sliding windows).
+
+## Formats (`meta.format`, from the spec)
+
+- **build** (default): `solution.py` is a stub; the user writes everything.
+- **bug-squash**: `solution.py` is a complete, plausible implementation of the whole spec containing 3-6 planted bugs. It must look like reasonable working code: passes level 1's visible examples, no comments pointing at the bugs. Bugs are realistic: off-by-one at a boundary, wrong tie-break, inclusive/exclusive mix-up, stale state not cleared, aliasing/mutation, wrong rounding, missed edge case, and at most one complexity bug that only shows at scale. `level1.md` contains the full spec of how the system should behave (all features); `level2.md`..`levelN.md` are short notes saying which area that level's tests concentrate on (no examples needed). Levels group tests so each level exposes at least one bug, roughly from obvious to subtle. List every planted bug, with location and the test kind that catches it, in `_ref/bugs.md`. `prefilled_levels` is 0.
+- **extend**: `solution.py` is existing code of about 150-350 lines that already implements levels 1..k (`prefilled_levels: k`, usually 2), written the way a real team's code looks: working, a bit messy, one or two awkward abstractions, inconsistent naming, a helper that almost does what you need. The user's job is levels k+1..N without breaking anything. Level files for 1..k document the existing behaviour (they're the "docs" of the codebase); later level files describe the new features. The validator checks the starting code passes levels 1..k and fails level k+1.
+- **callback**: extends one of the user's earlier problems (`callback_of` from the spec), starting from **their own** committed `solution.py` for it. Copy their file unchanged as the new `solution.py` (and `_ref/starter.py`). Level 1 is "everything the original problem required" (generators may import the original's `_ref/gen_tests.py`; the new reference must stay backward compatible); levels 2..N add a meaningful extension in the same system (replication, persistence, a new query type, multi-tenancy, scale). `prefilled_levels: 1`. If their solution fails the new level 1 tests (so it can't serve as a base), fall back to a build-format problem in the same theme and say why in the final reply. Read their code and the original's `REVIEW.md` when designing, so the extension exercises their design decisions.
+- Variants are always build format.
+
 ## Scheduled run procedure
 
 1. Sync: `git pull --rebase origin main`.
-2. Spec: `python pick_next.py --explain`. Use its `theme`, `tier`, `core_skill` and `variant_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
-3. Research (best effort, about 5 minutes; skip if web search is unavailable): run 2-4 web searches for practical, low-level-design, machine-coding or multi-level ("progressive") interview questions, OA write-ups or engineering blog posts related to the theme or core skill. Rotate sources: big tech, AI labs, fintech, infra and observability companies, trading firms, startups, interview prep sites, real system internals (Redis, Kafka, Postgres, Linux schedulers, CDN, payments). Prefer companies and topics not already cited in `IDEAS.md`. Append 3-6 new seeds to `IDEAS.md` in its format, skipping duplicates.
-4. Design: pick or combine seeds that fit the spec (or invent a scenario), then make it your own as described above. Mark any seed you drew on with `(used: <id>)`.
-5. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different mechanism from all of them. Avoid `avoid_skills` other than the core skill. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
-6. Create `problems/YYYY-MM-DD_<theme>-NN/` (date in America/Vancouver, NN = 01, 02, ... for that day). The folder name is the `id`.
-7. Write the files described below.
-8. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
-9. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing (except new IDEAS.md seeds), and end with a failure summary containing the validator output.
-10. Commit `problems/<id>/` and `IDEAS.md` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
-11. Never modify `progress.json`, the tooling, or existing problems.
-12. Final reply (it becomes the notification): title, theme, tier, core skill, number of levels, folder, one-sentence scenario, validation result. No hints about the solution.
+2. **Reviews** (before generating): for every problem with `levels_passed == levels_total` in `progress.json`, whose `solution.py` differs from `_ref/starter.py`, and which has no `REVIEW.md` yet, write `REVIEW.md` in its folder (at most 2 per run, oldest first). See "Code review" below. Commit them with message `Review <id>`.
+3. Spec: `python pick_next.py --explain`. Use its `theme`, `tier`, `format`, `core_skill`, `variant_of` and `callback_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
+4. Research (best effort, about 5 minutes; skip if web search is unavailable): run 2-4 web searches for practical, low-level-design, machine-coding or multi-level ("progressive") interview questions, OA write-ups or engineering blog posts related to the theme or core skill. Rotate sources: big tech, AI labs, fintech, infra and observability companies, trading firms, startups, interview prep sites, real system internals (Redis, Kafka, Postgres, Linux, vLLM, git, Lucene). Prefer companies and topics not already cited in `IDEAS.md`. Append 3-6 new seeds to `IDEAS.md` in its format, skipping duplicates.
+5. Design: pick or combine seeds that fit the spec (or invent a scenario), then make it your own as described above. Mark any seed you drew on with `(used: <id>)`. Decide whether it needs `THEORY.md`.
+6. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different mechanism from all of them. Avoid `avoid_skills` other than the core skill. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
+7. Create `problems/YYYY-MM-DD_<theme>-NN/` (date in America/Vancouver, NN = 01, 02, ... for that day). The folder name is the `id`.
+8. Write the files described below.
+9. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
+10. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing but reviews and IDEAS.md seeds, and end with a failure summary containing the validator output.
+11. Commit `problems/<id>/` and `IDEAS.md` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
+12. Never modify `progress.json`, the tooling, or existing problems — except adding `REVIEW.md` files in step 2.
+13. Final reply (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, validation result, and which problems got a REVIEW.md. No hints about the solution.
+
+## Code review (`REVIEW.md`)
+
+Review the user's passing `solution.py` the way a strong interviewer at Stripe or OpenAI grades code quality after the tests pass. You may read `_ref/` to compare approaches; never paste the reference. Be specific, cite line numbers, and keep it to what matters, about one screen:
+
+- **Verdict**: one or two sentences, like an interviewer's write-up.
+- **Complexity**: per level, their time complexity vs what the constraints needed; anything that passed only because the tests weren't adversarial.
+- **Correctness risks**: edge cases the tests didn't force but a real system would hit.
+- **Structure and readability**: decomposition, naming, data modelling, duplicated logic, how well the design absorbed later levels (did level N force a rewrite?).
+- **Python**: idioms that would make the code shorter or clearer (collections, bisect, heapq, dataclasses, generators).
+- **Design follow-ups**: if `answers.md` exists, respond to each answer: what's right, what's missing, what an interviewer would push on next. If it doesn't, list the follow-up questions as still open.
+- **One thing to practise next.**
+
+Header line: `Reviewed <date> against solution.py at commit <short sha>`.
 
 ## Tiers
 
@@ -38,7 +73,7 @@ Practical, systems-flavoured coding problems in the style of progressive intervi
 | 4 | 4 | interacting features (transactions + TTL, proration + tiers + refunds), subtle spec edge cases | level 2-3 onward | 2·10^5 ops |
 | 5 | 4-5 | persistence/replay + crash recovery, deterministic concurrency simulation, oracle with a query budget, or several interacting subsystems | level 2-3 onward | 2·10^5 ops |
 
-Each level should take roughly 10-25 minutes. Level 1 should always be approachable.
+Each level should take roughly 10-25 minutes. Level 1 should always be approachable. Extend and callback problems count only the new levels toward this budget.
 
 ## Efficiency
 
@@ -56,10 +91,14 @@ Time complexity matters, but on the higher levels of a problem, where the system
 - Spec precision is the point. Pin down: ordering and tie-breaks, rounding (money is integer cents; state the rounding rule), inclusive/exclusive boundaries, what happens to unknown IDs or malformed input (or guarantee it can't happen), output order, and duplicate handling. If the input can be unsorted, say so.
 - Errors are return values (e.g. `"ERROR"`, `null`, `false`), never exceptions.
 
+## Design follow-ups (`followups.md`)
+
+Every problem has `followups.md` with 2-4 numbered, ungraded discussion questions an interviewer would ask after the code works: scaling out ("across 10 machines"), concurrency, failure and recovery, persistence, observability, API evolution, or trade-offs between two designs. Specific to this system, not generic. The file starts with: "Answer in `answers.md` in this folder: a few sentences or bullets each. They're reviewed alongside your code."
+
 ## Interface modes (`meta.mode`)
 
 - `function`: one function `entry(*args)`. Test input is the args list. Use a single signature for all levels (later levels may just use parts of the input earlier levels leave empty).
-- `class`: a class `entry`; test input is a list of operations `[["method", arg1, ...], ...]`, optionally starting with `["__init__", ...]`. The output is the list of every op's return value (`None` for void). `solution.py` contains only the level-1 methods; each `levelN.md` gives the signatures of the methods it adds. Use this for stores, caches, schedulers, limiters.
+- `class`: a class `entry`; test input is a list of operations `[["method", arg1, ...], ...]`, optionally starting with `["__init__", ...]`. The output is the list of every op's return value (`None` for void). In build format `solution.py` contains only the level-1 methods; each `levelN.md` gives the signatures of the methods it adds. Use this for stores, caches, schedulers, limiters.
 - `custom`: `harness.py` in the problem folder defines `run(solution_module, test_input) -> output`. Use for oracle/black-box problems (the harness builds the oracle from hidden data, counts calls, and returns e.g. `{"answer": ..., "within_budget": true}`) or for invariant checks. It must be deterministic. Don't use real threads or wall-clock time in any mode: model time and interleavings as explicit inputs.
 
 Arguments and outputs are JSON types only. Dict keys are strings.
@@ -68,14 +107,20 @@ Arguments and outputs are JSON types only. Dict keys are strings.
 
 ```
 level1.md ... levelN.md   scenario + level specs, examples
-solution.py               stub: imports, signature(s) with type hints and docstrings, bodies `pass`
+THEORY.md                 only when meta.theory is true
+followups.md              2-4 design discussion questions
+solution.py               starting code (stub / buggy code / existing code / user's earlier solution)
 meta.json
 tests/levelN.json         written by build_tests.py
 _ref/reference.py         clean intended solution covering all levels
-_ref/brute.py             independent naive implementation of the same spec (simulate the most literal way)
+_ref/brute.py             independent naive implementation of the same spec
 _ref/gen_tests.py         generators
+_ref/starter.py           exact copy of the starting solution.py (used to detect edits)
+_ref/bugs.md              bug-squash only: the planted bugs
 harness.py                only for mode=custom
 ```
+
+User-created later: `answers.md` (their follow-up answers). Added by the scheduled run later: `REVIEW.md`.
 
 `meta.json`:
 
@@ -86,26 +131,29 @@ harness.py                only for mode=custom
   "theme": "billing-ledger",
   "tier": 2,
   "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": false,
   "mode": "function",
   "entry": "compute_bills",
   "efficiency_level": 3,
   "time_limit_s": 3,
   "compare": "exact",
   "summary": "One line describing the scenario, not the solution.",
-  "skills": ["parsing", "hashing", "intervals"],
+  "skills": ["parsing", "hash-maps", "sorting"],
   "created": "2026-10-05",
   "variant_of": null
 }
 ```
 
-`theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short tags for the core mechanisms used.
+Add `"callback_of": "<id>"` for callbacks. `theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short kebab-case tags for the core mechanisms used, preferably from `SKILLS`.
 
 `_ref/brute.py` is written from the statement, not from the reference: replay day by day, rescan all history, recompute everything per query. It may not import the reference. It only has to be fast on `small` inputs. It doubles as the "natural naive approach" for the efficiency check, so make it the straightforward version a candidate would plausibly write first, not something artificially slow.
 
 `_ref/gen_tests.py` defines, each taking the level number:
 
 - `valid(inp, level) -> bool`: checks every guarantee the statement makes for that level. Every generated input is asserted against it.
-- `visible(level)`: exactly the examples shown in `levelN.md`.
+- `visible(level)`: exactly the examples shown in `levelN.md` (bug-squash: level 1 examples; later levels may return 1-2 representative cases).
 - `edge(level)`: up to 6 edge cases for features introduced at that level.
 - `small(rng, level)`: tiny, high-variety inputs with lots of collisions and boundary values (brute must run in milliseconds). Should exercise every feature up to `level`, especially that level's.
 - `medium(rng, level)`: hundreds to a few thousand records.

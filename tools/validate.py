@@ -7,7 +7,10 @@ Exit code 0 only if every check passes:
   1. layout: meta.json fields, level1.md..levelN.md each with an example, test files, sizes
   2. per level: reference == brute on many small random inputs + edge + visible cases
   3. reference passes every level's tests through the runner within limit/4 per test
-  4. starter stub runs and fails level 1 without crashing
+  4. starting solution.py behaves as its format requires: build stub fails level 1 cleanly;
+     bug-squash passes level-1 examples but fails in every level; extend/callback code passes
+     the prefilled levels and fails the next one
+  also: single-file size cap, followups.md, THEORY.md when meta.theory, starter copy in _ref/
   5. from meta.efficiency_level on, the naive brute times out on most large tests
      (and never gives wrong answers), so efficiency genuinely matters there
 Warnings (don't block): efficiency_level null; most expected outputs identical.
@@ -30,8 +33,10 @@ CROSS_CHECK_TOTAL = 3000
 CROSS_CHECK_SECONDS = 120
 MIN_PER_LEVEL = 300
 MAX_LEVEL_BYTES = 4_000_000
-REQUIRED_META = ["id", "title", "theme", "tier", "levels", "mode", "entry", "time_limit_s",
-                 "compare", "summary", "skills", "created", "variant_of"]
+REQUIRED_META = ["id", "title", "theme", "tier", "levels", "format", "prefilled_levels", "theory", "mode", "entry",
+                 "time_limit_s", "compare", "summary", "skills", "created", "variant_of"]
+FORMATS = ("build", "bug-squash", "extend", "callback")
+MAX_LINES, WARN_LINES = 450, 320   # single-file scope: non-blank lines in reference.py / solution.py
 
 errors, warnings = [], []
 
@@ -84,7 +89,25 @@ def check_layout(pdir):
         fail("efficiency_level must be between 2 and levels")
     if not 0.5 <= meta["time_limit_s"] <= 10:
         fail("time_limit_s must be in [0.5, 10]")
-    files = ["solution.py", "_ref/reference.py", "_ref/brute.py", "_ref/gen_tests.py"]
+    fmt = meta["format"]
+    pre = meta["prefilled_levels"]
+    if fmt not in FORMATS:
+        fail(f"format must be one of {FORMATS}")
+    if fmt in ("extend", "callback"):
+        if not 1 <= pre < meta["levels"]:
+            fail("extend/callback need 1 <= prefilled_levels < levels")
+    elif pre != 0:
+        fail("prefilled_levels must be 0 for build/bug-squash")
+    if fmt == "callback" and not (meta.get("callback_of") and (pdir.parent / meta["callback_of"]).is_dir()):
+        fail("callback needs callback_of naming an existing problem folder")
+    if not isinstance(meta["theory"], bool):
+        fail("theory must be true/false")
+    files = ["solution.py", "followups.md", "_ref/reference.py", "_ref/brute.py", "_ref/gen_tests.py",
+             "_ref/starter.py"]
+    if meta["theory"]:
+        files.append("THEORY.md")
+    if fmt == "bug-squash":
+        files.append("_ref/bugs.md")
     files += [f"level{i}.md" for i in range(1, meta["levels"] + 1)]
     files += [f"tests/level{i}.json" for i in range(1, meta["levels"] + 1)]
     if meta["mode"] == "custom":
@@ -94,7 +117,23 @@ def check_layout(pdir):
             fail(f"missing {rel}")
     if errors:
         return None
+    if meta["theory"] is False and (pdir / "THEORY.md").exists():
+        fail("THEORY.md exists but meta.theory is false")
+    if (pdir / "solution.py").read_text() != (pdir / "_ref/starter.py").read_text():
+        fail("_ref/starter.py must be an exact copy of the starting solution.py")
+    for rel in ("_ref/reference.py", "solution.py"):
+        n = sum(1 for line in (pdir / rel).read_text().splitlines() if line.strip())
+        if n > MAX_LINES:
+            fail(f"{rel} has {n} non-blank lines (max {MAX_LINES}); the whole solution must fit comfortably in one file")
+        elif n > WARN_LINES:
+            warn(f"{rel} has {n} non-blank lines; consider trimming scope")
+    fu = (pdir / "followups.md").read_text()
+    nq = sum(1 for line in fu.splitlines() if line.strip()[:2] in {f"{k}." for k in range(1, 10)})
+    if not 2 <= nq <= 4:
+        fail(f"followups.md needs 2-4 numbered questions, found {nq}")
     for i in range(1, meta["levels"] + 1):
+        if fmt == "bug-squash" and i > 1:
+            continue
         if "example" not in (pdir / f"level{i}.md").read_text().lower():
             fail(f"level{i}.md has no example")
         path = pdir / "tests" / f"level{i}.json"
@@ -171,16 +210,45 @@ def reference_suites(pdir, meta):
 
 
 def stub_check(pdir, meta):
-    suite = runner.load_level(pdir, 1)
-    tests = suite["visible"] + suite["hidden"]
-    res = runner.run_tests(pdir, pdir / "solution.py", meta, tests)
-    errs = [r for r in res if r["status"] == "error"]
-    if errs:
-        fail(f"starter stub crashes on level 1: {errs[0]['error']} (bodies should be `pass`)")
-    elif all(r["status"] == "pass" for r in res):
-        fail("starter stub passes level 1")
+    fmt, pre = meta["format"], meta["prefilled_levels"]
+    sol = pdir / "solution.py"
+
+    def level_results(lv):
+        suite = runner.load_level(pdir, lv)
+        return suite, runner.run_tests(pdir, sol, meta, suite["visible"] + suite["hidden"])
+
+    if fmt == "build":
+        _, res = level_results(1)
+        errs = [r for r in res if r["status"] == "error"]
+        if errs:
+            fail(f"starter stub crashes on level 1: {errs[0]['error']} (bodies should be `pass`)")
+        elif all(r["status"] == "pass" for r in res):
+            fail("starter stub passes level 1")
+        else:
+            ok("starter stub runs and fails level 1")
+    elif fmt == "bug-squash":
+        suite, res = level_results(1)
+        nvis = len(suite["visible"])
+        if not all(r["status"] == "pass" for r in res[:nvis]):
+            fail("buggy solution.py must pass level 1's visible examples (it should look like it works)")
+        for lv in range(1, meta["levels"] + 1):
+            _, res = level_results(lv) if lv > 1 else (suite, res)
+            if all(r["status"] == "pass" for r in res):
+                fail(f"buggy solution.py passes every level-{lv} test; each level must expose at least one bug")
+                return
+        ok("buggy solution passes the level-1 examples and fails somewhere in every level")
     else:
-        ok("starter stub runs and fails level 1")
+        for lv in range(1, pre + 1):
+            _, res = level_results(lv)
+            bad = [r for r in res if r["status"] != "pass"]
+            if bad:
+                fail(f"starting code must already pass level {lv} ({len(bad)} failures; first: {bad[0]['error'] or bad[0]['status']})")
+                return
+        _, res = level_results(pre + 1)
+        if all(r["status"] == "pass" for r in res):
+            fail(f"starting code already passes level {pre + 1}")
+        else:
+            ok(f"starting code passes levels 1..{pre} and fails level {pre + 1}")
 
 
 def brute_on_large(pdir, meta):
