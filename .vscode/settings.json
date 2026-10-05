@@ -1,23 +1,23 @@
 // Managed by practice.py (home screen: a toggles completions).
-// Regular completions are ON. AI features (Copilot, inline/next-edit suggestions, chat) are always off.
+// Regular completions are OFF. AI features (Copilot, inline/next-edit suggestions, chat) are always off.
 // Layout: terminal panel on the left, editor on the right (if the panel is elsewhere, run
 // "View: Move Panel Left" once; VS Code remembers it for this folder).
 {
   "editor.quickSuggestions": {
-    "other": "on",
+    "other": "off",
     "comments": "off",
     "strings": "off"
   },
-  "editor.suggestOnTriggerCharacters": true,
-  "editor.wordBasedSuggestions": "matchingDocuments",
-  "editor.snippetSuggestions": "inline",
-  "editor.acceptSuggestionOnEnter": "on",
-  "editor.acceptSuggestionOnCommitCharacter": true,
+  "editor.suggestOnTriggerCharacters": false,
+  "editor.wordBasedSuggestions": "off",
+  "editor.snippetSuggestions": "none",
+  "editor.acceptSuggestionOnEnter": "off",
+  "editor.acceptSuggestionOnCommitCharacter": false,
   "editor.tabCompletion": "off",
-  "editor.parameterHints.enabled": true,
-  "editor.suggest.showWords": true,
-  "editor.suggest.showSnippets": true,
-  "python.analysis.autoImportCompletions": true,
+  "editor.parameterHints.enabled": false,
+  "editor.suggest.showWords": false,
+  "editor.suggest.showSnippets": false,
+  "python.analysis.autoImportCompletions": false,
   "python.analysis.completeFunctionParens": false,
   "editor.inlineSuggest.enabled": false,
   "github.copilot.enable": {
