@@ -17,6 +17,17 @@ Practical, systems-flavoured coding problems in the style of progressive intervi
 
 Everything the user writes lives in **one file**, `solution.py`. Problems must be self-contained: no packages, no multi-module designs, no "write a whole codebase". A complete solution covering all levels should fit in roughly 80-300 non-blank lines; the validator fails anything over 450 lines in `_ref/reference.py` or in a starting `solution.py`. If a theme (DB or OS internals, an interpreter, a broker) would naturally be big, carve out one mechanism and simulate the rest in the input, e.g. pages arrive as a list of accesses rather than a real disk.
 
+## Math notation
+
+Every markdown file is read in a terminal (the TUI), which can't render LaTeX: `$...$`, `$$...$$` and commands like `\frac`, `\sum` or `\log` would show up as raw source. Write all math as plain text with Unicode symbols:
+
+- comparisons and operators: `≤ ≥ ≠ ≈ × · ÷ ± −`, exponents `x²`, `n³`, `2ⁿ` (or `x^2` when a superscript isn't available), subscripts as `x_i` or words
+- complexity: `O(n log n)`, `O(k + log n)`, `O(1)` amortized
+- sums, rounding, sets: `Σ`, `⌈x⌉ ⌊x⌋`, `∈ ∉ ∪ ∩ ∅`, `∞`
+- fractions inline (`price × days / 30`); for anything longer, a short ```text block laid out over several lines, or a worked example with numbers
+
+The validator rejects LaTeX in the markdown (fenced and inline code are exempt).
+
 ## Theory files
 
 If solving the problem requires a concept that a strong generalist engineer wouldn't reliably know (MVCC visibility rules, clock-sweep page replacement, paged attention block tables, operational transforms, three-way merge semantics, vector clocks, token buckets with refill math, ...), write `THEORY.md` and set `meta.theory: true`:

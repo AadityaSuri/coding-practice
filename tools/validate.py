@@ -23,6 +23,7 @@ Warnings (don't block): efficiency_level null; most expected outputs identical.
 """
 import copy
 import json
+import re
 import random
 import sys
 import time
@@ -117,6 +118,34 @@ def check_theory_diagrams(text):
     ok(f"THEORY.md has {len(blocks)} diagrams")
 
 
+LATEX_CMD = re.compile(r"\\(frac|sum|prod|log|le|ge|leq|geq|neq|times|cdot|lceil|rceil|lfloor|rfloor|"
+                       r"infty|alpha|beta|lambda|mu|sigma|sqrt|in|mathbb|mathrm|text|left|right|ldots|dots|to)\b")
+INLINE_MATH = re.compile(r"(?<![\w$])\$[^$\n]*[\\^_{}][^$\n]*\$(?!\d)")
+
+
+def check_no_latex(pdir):
+    """Statements are read in a terminal, which can't render LaTeX: math must be written in Unicode."""
+    found = []
+    for path in sorted(pdir.glob("*.md")):
+        if path.name in ("REVIEW.md", "REPAIRS.md", "notes.md", "hints.md", "interview.md", "clarifications.md"):
+            continue
+        inside = False
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if line.strip().startswith("```"):
+                inside = not inside
+                continue
+            if inside:
+                continue
+            prose = re.sub(r"`[^`]*`", "", line)          # inline code may legitimately contain $ or \\
+            if "$$" in prose or LATEX_CMD.search(prose) or INLINE_MATH.search(prose):
+                found.append(f"{path.name}:{n}: {line.strip()[:70]}")
+    if found:
+        fail("LaTeX math in the statement (the TUI shows it as raw source; write math in Unicode: "
+             "≤ ≥ × · ² Σ ⌈x⌉, O(n log n)):\n    " + "\n    ".join(found[:5]))
+    else:
+        ok("no LaTeX in the markdown")
+
+
 def check_layout(pdir):
     if not (pdir / "meta.json").is_file():
         fail("missing meta.json")
@@ -197,6 +226,7 @@ def check_layout(pdir):
             fail(f"{rel} has {n} non-blank lines (max {MAX_LINES}); the whole solution must fit comfortably in one file")
         elif n > WARN_LINES:
             warn(f"{rel} has {n} non-blank lines; consider trimming scope")
+    check_no_latex(pdir)
     if meta["theory"]:
         check_theory_diagrams((pdir / "THEORY.md").read_text())
     if meta.get("clarify"):
