@@ -50,30 +50,66 @@ SKIPPED_DATES = {"2026-10-05"}            # one-off skips
 DEFAULT_TIMED_MINUTES = 90
 
 # --------------------------------------------------------------------------
-# synthwave palette
+# palette: derived from the active Textual theme (ctrl+p -> "Change theme")
 # --------------------------------------------------------------------------
-PINK, MAGENTA, PURPLE, CYAN = "#ff2a6d", "#d300c5", "#9d4edd", "#05d9e8"
-YELLOW, ORANGE, GREEN, RED = "#fdf500", "#ff8b3d", "#39ff14", "#ff3864"
-BG, SURFACE, PANEL, DIM, TEXT = "#0d0221", "#160636", "#241256", "#8a7fb8", "#f4eeff"
+DEFAULT_THEME = "tokyo-night"
+SETTINGS = ROOT / ".tui_settings.json"
 
-SYNTHWAVE = Theme(
-    name="synthwave84",
-    primary=PINK, secondary=CYAN, accent=YELLOW, warning=ORANGE, error=RED, success=GREEN,
-    foreground=TEXT, background=BG, surface=SURFACE, panel=PANEL, boost="#2d1466", dark=True,
-    variables={
-        "footer-key-foreground": CYAN,
-        "footer-description-foreground": TEXT,
-        "block-cursor-background": PINK,
-        "block-cursor-foreground": BG,
-        "block-cursor-text-style": "bold",
-        "input-selection-background": f"{MAGENTA} 45%",
-        "scrollbar": PANEL,
-        "scrollbar-hover": MAGENTA,
-        "scrollbar-active": PINK,
-    },
-)
+# semantic colours, filled in by apply_palette()
+C1 = C2 = HI = OK = WARN = BAD = FG = DIM = FAINT = BG = "#888888"
 
-CODE_THEME, CODE_BG = "dracula", "#1a0a3a"
+# pygments style per theme for code views (fallbacks by dark/light)
+CODE_THEMES = {
+    "dracula": "dracula", "monokai": "monokai", "nord": "nord", "gruvbox": "gruvbox-dark",
+    "solarized-dark": "solarized-dark", "solarized-light": "solarized-light", "atom-one-dark": "one-dark",
+    "tokyo-night": "one-dark", "catppuccin-mocha": "one-dark", "catppuccin-macchiato": "one-dark",
+    "catppuccin-frappe": "one-dark", "rose-pine": "one-dark", "rose-pine-moon": "one-dark", "flexoki": "one-dark",
+    "textual-dark": "one-dark", "catppuccin-latte": "default", "rose-pine-dawn": "default",
+    "atom-one-light": "default", "textual-light": "default",
+}
+CODE_THEME, CODE_BG = "one-dark", None
+
+
+def _rgb(c):
+    c = c.lstrip("#")[:6]
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def mix(a, b, t):
+    """Blend colour a toward b by t (0..1)."""
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(_rgb(a), _rgb(b)))
+
+
+def apply_palette(app):
+    global C1, C2, HI, OK, WARN, BAD, FG, DIM, FAINT, BG, CODE_THEME, CODE_BG
+    v = app.get_css_variables()
+
+    def col(name, fallback):
+        x = v.get(name) or fallback
+        return x[:7] if x.startswith("#") else fallback
+    BG, FG = col("background", "#1a1b26"), col("foreground", "#c0caf5")
+    C1, C2, HI = col("primary", "#7aa2f7"), col("secondary", "#bb9af7"), col("accent", "#ff9e64")
+    OK, WARN, BAD = col("success", "#9ece6a"), col("warning", "#e0af68"), col("error", "#f7768e")
+    DIM, FAINT = mix(FG, BG, 0.45), mix(FG, BG, 0.82)
+    dark = app.current_theme.dark
+    CODE_THEME = CODE_THEMES.get(app.theme, "one-dark" if dark else "default")
+    CODE_BG = col("surface", BG)
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_settings(**kw):
+    data = {**load_settings(), **kw}
+    try:
+        SETTINGS.write_text(json.dumps(data, indent=2))
+    except OSError:
+        pass
+
 
 FONT = {  # 3-row block font for the banner
     "C": ["█▀▀", "█  ", "▀▀▀"], "O": ["█▀█", "█ █", "▀▀▀"], "D": ["█▀▄", "█ █", "▀▀ "],
@@ -111,17 +147,16 @@ def banner(width_hint=0):
     width = max(len(r) for r in rows)
     out = Text()
     for r in rows:
-        out.append_text(gradient(r.ljust(width), [PINK, MAGENTA, PURPLE, CYAN], "bold"))
+        out.append_text(gradient(r.ljust(width), [C1, C2], "bold"))
         out.append("\n")
-    out.append_text(gradient("━" * width, [ORANGE, PINK, MAGENTA, PURPLE]))
+    out.append(Text("─" * width, style=FAINT))
     out.append("\n")
-    out.append_text(gradient("  ░▒▓ SYSTEMS DIVISION ▓▒░   multi-level problems · neon edition · est. 2026",
-                             [YELLOW, ORANGE, PINK], "italic"))
+    out.append_text(Text("  multi-level systems problems  ·  ctrl+p → change theme", style=f"italic {DIM}"))
     return out
 
 
 def h(title):
-    return f"[b {PINK}]▌[/][b {CYAN}]{title.upper()}[/]"
+    return f"[b {C1}]▌[/][b {C2}]{title.upper()}[/]"
 
 
 # --------------------------------------------------------------------------
@@ -145,9 +180,9 @@ def level_dots(meta, rec):
     out = []
     for lv in range(1, meta["levels"] + 1):
         if lv <= pre:
-            out.append(f"[{CYAN}]◆[/]")
+            out.append(f"[{C2}]◆[/]")
         elif lv <= passed:
-            out.append(f"[{GREEN}]●[/]")
+            out.append(f"[{OK}]●[/]")
         else:
             out.append(f"[{DIM}]○[/]")
     return "".join(out)
@@ -333,11 +368,11 @@ def diff_table(got, exp, meta, ops=None, limit=25):
         entries = diff_entries(got, exp, mode, limit=limit, label=label)
     if not entries:
         return Text("outputs differ only in a way the diff can't show (e.g. element order)", style=DIM)
-    t = Table(title=f"{len(entries)}{'+' if len(entries) >= limit else ''} difference(s)", title_style=f"b {YELLOW}",
-              border_style=MAGENTA, header_style=f"b {CYAN}", show_lines=False, expand=False)
-    t.add_column("where", style=TEXT, no_wrap=True)
-    t.add_column("expected", style=CYAN, overflow="fold", max_width=60)
-    t.add_column("got", style=PINK, overflow="fold", max_width=60)
+    t = Table(title=f"{len(entries)}{'+' if len(entries) >= limit else ''} difference(s)", title_style=f"b {HI}",
+              border_style=C2, header_style=f"b {C2}", show_lines=False, expand=False)
+    t.add_column("where", style=FG, no_wrap=True)
+    t.add_column("expected", style=C2, overflow="fold", max_width=60)
+    t.add_column("got", style=C1, overflow="fold", max_width=60)
     for where, ev, gv in entries:
         t.add_row(escape(str(where)), escape(short(ev)), escape(short(gv)))
     return t
@@ -382,11 +417,11 @@ def heatmap(counts, today, weeks=16):
                 cells.append("  ")
                 continue
             n = counts.get(d, 0)
-            colour = "#2a1a4a" if n == 0 else MAGENTA if n == 1 else PINK if n <= 3 else YELLOW
+            colour = FAINT if n == 0 else C2 if n == 1 else C1 if n <= 3 else HI
             mark = "◆" if d == today else "■"
             cells.append(f"[{colour}]{mark}[/] ")
         rows.append(f"  [{DIM}]{'MTWTFSS'[wd]}[/] " + "".join(cells))
-    rows.append(f"    [{DIM}]less[/] [#2a1a4a]■[/] [{MAGENTA}]■[/] [{PINK}]■[/] [{YELLOW}]■[/] [{DIM}]more   ◆ today[/]")
+    rows.append(f"    [{DIM}]less[/] [{FAINT}]■[/] [{C2}]■[/] [{C1}]■[/] [{HI}]■[/] [{DIM}]more   ◆ today[/]")
     return rows
 
 
@@ -402,7 +437,7 @@ class LogModal(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modal"):
-            yield Label(f"[b {PINK}]{escape(self.title_text)}[/]")
+            yield Label(f"[b {C1}]{escape(self.title_text)}[/]")
             yield RichLog(wrap=True, markup=True, id="modal-log")
             yield Label(f"[{DIM}]esc to close[/]")
 
@@ -465,6 +500,10 @@ class HomeScreen(Screen):
     def on_screen_resume(self):
         self.action_refresh()
 
+    def refresh_theme(self):
+        self.query_one("#banner", Static).update(banner())
+        self.action_refresh()
+
     def action_filter(self):
         self.filter_idx = (self.filter_idx + 1) % len(self.FILTERS)
         self.action_refresh()
@@ -487,12 +526,12 @@ class HomeScreen(Screen):
                 continue
             extras = [name for name, f in (("theory", "THEORY.md"), ("notes", "notes.md"), ("answers", "answers.md"),
                                            ("review", "REVIEW.md")) if (pdir / f).exists()]
-            mark = {"new": f"[b {YELLOW}]★[/]", "done": f"[b {GREEN}]✓[/]", "bad": f"[{RED}]✗[/]"}.get(st, f"[{PINK}]▶[/]")
-            st_text = {"new": f"[{YELLOW}]new[/]", "done": f"[{GREEN}]solved[/]", "bad": f"[{RED}]bad[/]"}.get(
-                st, f"[{PINK}]{st}[/]")
-            table.add_row(Text.from_markup(mark), Text(meta["title"], style=f"b {TEXT}"),
-                          Text(meta["theme"], style=CYAN), Text(str(meta["tier"]), style=YELLOW),
-                          Text(meta.get("format", "build"), style=MAGENTA), Text.from_markup(level_dots(meta, rec)),
+            mark = {"new": f"[b {HI}]★[/]", "done": f"[b {OK}]✓[/]", "bad": f"[{BAD}]✗[/]"}.get(st, f"[{C1}]▶[/]")
+            st_text = {"new": f"[{HI}]new[/]", "done": f"[{OK}]solved[/]", "bad": f"[{BAD}]bad[/]"}.get(
+                st, f"[{C1}]{st}[/]")
+            table.add_row(Text.from_markup(mark), Text(meta["title"], style=f"b {FG}"),
+                          Text(meta["theme"], style=C2), Text(str(meta["tier"]), style=HI),
+                          Text(meta.get("format", "build"), style=C2), Text.from_markup(level_dots(meta, rec)),
                           Text.from_markup(st_text), Text(", ".join(extras), style=DIM), key=meta["id"])
         self.sub_title = f"showing: {self.FILTERS[self.filter_idx]}  ·  f to change"
         if table.row_count:
@@ -509,13 +548,13 @@ class HomeScreen(Screen):
         started = sum(1 for _, m in problems if m["id"] in progress)
         levels_done = sum(max(0, r["levels_passed"] - r.get("prefilled", 0)) for r in records)
         attempts = sum(r["attempts"] for r in records)
-        bar = "".join(f"[{YELLOW}]█[/]" if i < tier else f"[#2a1a4a]█[/]" for i in range(5))
+        bar = "".join(f"[{HI}]█[/]" if i < tier else f"[{FAINT}]█[/]" for i in range(5))
         lines = [
             h("Progress"),
-            f"  tier {bar} [b {YELLOW}]{tier}[/]/5" + (f"  [{DIM}](capped at {cap} for now)[/]" if cap < 5 else ""),
+            f"  tier {bar} [b {HI}]{tier}[/]/5" + (f"  [{DIM}](capped at {cap} for now)[/]" if cap < 5 else ""),
             f"  [{DIM}]next step-up check:[/] {since}/{gap} problems",
-            f"  [{CYAN}]{done}[/] solved · [{PINK}]{started - done}[/] in progress · {len(problems)} total",
-            f"  [{CYAN}]{levels_done}[/] levels passed · [{CYAN}]{attempts}[/] test runs",
+            f"  [{C2}]{done}[/] solved · [{C1}]{started - done}[/] in progress · {len(problems)} total",
+            f"  [{C2}]{levels_done}[/] levels passed · [{C2}]{attempts}[/] test runs",
             "",
             h("Next problem"),
         ]
@@ -523,23 +562,23 @@ class HomeScreen(Screen):
         pend = pick_next.pending_problems({m["id"]: m for _, m in problems}, progress)
         if pick_next.REQUIRE_SOLVED_BEFORE_NEW and pend:
             m, _ = pend[0]
-            lines.append(f"  [{ORANGE}]on hold[/] until you solve [b]{escape(m['title'])}[/]")
+            lines.append(f"  [{WARN}]on hold[/] until you solve [b]{escape(m['title'])}[/]")
             if nxt:
                 lines.append(f"  [{DIM}](or mark it bad with b) · next check {nxt:%a %b %d, %H:%M}[/]")
         else:
-            lines.append(f"  [{GREEN}]{nxt:%a %b %d, %H:%M}[/]" if nxt else "  (schedule unknown)")
+            lines.append(f"  [{OK}]{nxt:%a %b %d, %H:%M}[/]" if nxt else "  (schedule unknown)")
         counts = activity_by_day(progress)
         today = datetime.date.today()
         cur, best = streaks(counts, today)
-        flame = f"[{ORANGE}]🔥[/]" if cur >= 3 else ""
+        flame = f"[{WARN}]🔥[/]" if cur >= 3 else ""
         lines += ["", h("Streak"),
-                  f"  [b {ORANGE}]{cur}[/] day{'s' if cur != 1 else ''} {flame}  [{DIM}]· best {best}[/]", ""]
+                  f"  [b {WARN}]{cur}[/] day{'s' if cur != 1 else ''} {flame}  [{DIM}]· best {best}[/]", ""]
         lines += heatmap(counts, today)
         weights, stats = pick_next.theme_weights(records, now, set())
         seen = sorted(((m, t, n) for t, (n, m) in stats.items() if n), key=lambda x: x[0])
         if seen:
             lines += ["", h("Themes") + f" [{DIM}](weakest first)[/]"]
-            lines += [f"  [{CYAN}]{t:20s}[/] {m:.2f} [{DIM}]({n})[/]" for m, t, n in seen[:6]]
+            lines += [f"  [{C2}]{t:20s}[/] {m:.2f} [{DIM}]({n})[/]" for m, t, n in seen[:6]]
         if log:
             lines += ["", h("Tier history")] + [f"  [{DIM}]{escape(x)}[/]" for x in log[-4:]]
         return "\n".join(lines)
@@ -665,7 +704,7 @@ class ProblemScreen(Screen):
         self.query_one("#tabs", TabbedContent).active = f"level-{min(cur, self.unlocked())}"
         mode = self.meta.get("mode")
         self.query_one("#custom-help", Static).update(
-            f"[{CYAN}]Custom input[/] as JSON (" + ("an args list" if mode == "function" else
+            f"[{C2}]Custom input[/] as JSON (" + ("an args list" if mode == "function" else
                                                   "a list of [method, args...] ops" if mode == "class"
                                                   else "the harness input") +
             f"). [{DIM}]Expected output is shown only if the input satisfies the constraints of your current "
@@ -715,18 +754,24 @@ class ProblemScreen(Screen):
         return format_args(ex[0]) if ex else "[]"
 
     # ---- refreshers
+    def refresh_theme(self):
+        self.update_status()
+        self.refresh_solution()
+        self.refresh_snapshots()
+        self.refresh_history()
+
     def update_status(self):
         rec = runner.problem_record(self.meta)
         cur, passed = runner.current_level(self.meta)
         m = self.meta
-        sep = f" [{MAGENTA}]·[/] "
-        bits = [f"[b {PINK}]{escape(m['title'])}[/]", f"[{CYAN}]{m['theme']}[/]", f"[{YELLOW}]tier {m['tier']}[/]",
-                f"[{MAGENTA}]{m.get('format', 'build')}[/]", level_dots(m, rec)]
-        bits.append(f"[b {GREEN}]complete[/]" if passed >= m["levels"] else f"level [b {YELLOW}]{cur}[/]/{m['levels']}")
+        sep = f" [{C2}]·[/] "
+        bits = [f"[b {C1}]{escape(m['title'])}[/]", f"[{C2}]{m['theme']}[/]", f"[{HI}]tier {m['tier']}[/]",
+                f"[{C2}]{m.get('format', 'build')}[/]", level_dots(m, rec)]
+        bits.append(f"[b {OK}]complete[/]" if passed >= m["levels"] else f"level [b {HI}]{cur}[/]/{m['levels']}")
         if rec:
             bits.append(f"[{DIM}]{rec['attempts']} runs[/]")
         if (self.pdir / "THEORY.md").exists():
-            bits.append(f"[{ORANGE}]theory[/]")
+            bits.append(f"[{WARN}]theory[/]")
         timer = self.timer_text()
         line2 = f"[{DIM}]{self.pdir.relative_to(ROOT)}/solution.py[/]"
         if timer:
@@ -800,13 +845,13 @@ class ProblemScreen(Screen):
             for i in range(levels):
                 if i < len(run.get("levels", [])):
                     ok, tot = run["levels"][i]
-                    cells.append(Text(f"{ok}/{tot}", style=GREEN if ok == tot else PINK))
+                    cells.append(Text(f"{ok}/{tot}", style=OK if ok == tot else C1))
                 else:
                     cells.append(Text("·", style=DIM))
             when = datetime.datetime.fromtimestamp(run["ts"]).strftime("%a %b %d %H:%M")
             through = run.get("consecutive", 0)
             table.add_row(Text(str(run.get("attempt", "")), style=DIM), when, *cells,
-                          Text(f"level {through}" if through else "—", style=YELLOW if through else DIM))
+                          Text(f"level {through}" if through else "—", style=HI if through else DIM))
         sessions = rec.get("timed_sessions", [])
         lines = []
         if not rec.get("runs"):
@@ -816,8 +861,8 @@ class ProblemScreen(Screen):
             for s in reversed(sessions):
                 start = datetime.datetime.fromtimestamp(s["start"]).strftime("%a %b %d %H:%M")
                 used = (s["end"] - s["start"]) // 60
-                lines.append(f"  {start}  [{YELLOW}]{s['minutes']} min[/]  ·  used {used} min  ·  "
-                             f"levels [{GREEN}]{s['levels_at_start']} → {s['levels_at_end']}[/] of {levels}")
+                lines.append(f"  {start}  [{HI}]{s['minutes']} min[/]  ·  used {used} min  ·  "
+                             f"levels [{OK}]{s['levels_at_start']} → {s['levels_at_end']}[/] of {levels}")
         self.query_one("#timed-summary", Static).update("\n".join(lines))
 
     def on_tabbed_content_tab_activated(self, event):
@@ -926,8 +971,8 @@ class ProblemScreen(Screen):
             return ""
         left = int(t["start"] + t["minutes"] * 60 - time.time())
         if left <= 0:
-            return f"[b {RED}]⏱ time's up[/]"
-        colour = CYAN if left > 900 else YELLOW if left > 300 else RED
+            return f"[b {BAD}]⏱ time's up[/]"
+        colour = C2 if left > 900 else HI if left > 300 else BAD
         return f"[b {colour}]⏱ {left // 60:02d}:{left % 60:02d}[/] [{DIM}]timed mode · ctrl+t to stop[/]"
 
     def action_timer(self):
@@ -951,7 +996,7 @@ class ProblemScreen(Screen):
                         timeout=6)
             self.update_status()
         self.app.push_screen(InputModal(
-            f"[b {YELLOW}]Timed mode[/]: minutes for the whole problem (a CodeSignal-style OA is 70-90)",
+            f"[b {HI}]Timed mode[/]: minutes for the whole problem (a CodeSignal-style OA is 70-90)",
             value=str(DEFAULT_TIMED_MINUTES)), start)
 
     def finish_timer(self, stopped=False):
@@ -975,8 +1020,8 @@ class ProblemScreen(Screen):
         title = "Timed session stopped" if stopped else ("Finished in time" if at_end >= self.meta["levels"] else "Time's up")
         self.app.bell()
         self.app.push_screen(LogModal(title, [
-            f"Used [b {YELLOW}]{used}[/] of {t['minutes']} minutes.",
-            f"Levels passed: [b {GREEN}]{t['levels_at_start']} → {at_end}[/] of {self.meta['levels']}.",
+            f"Used [b {HI}]{used}[/] of {t['minutes']} minutes.",
+            f"Levels passed: [b {OK}]{t['levels_at_start']} → {at_end}[/] of {self.meta['levels']}.",
             f"[{DIM}]Saved to this problem's History tab.[/]"]))
         self.update_status()
         self.refresh_history()
@@ -1000,8 +1045,8 @@ class ProblemScreen(Screen):
         log = self.query_one("#run-log", RichLog)
         log.clear()
         cur, _ = runner.current_level(self.meta)
-        log.write(gradient(f"▶ {'EXAMPLES ONLY' if visible_only else 'FULL RUN'}  levels 1..{cur}  "
-                           f"(limit {self.meta['time_limit_s']}s per test)", [CYAN, MAGENTA, PINK], "bold"))
+        log.write(f"[b {C1}]▶ {'Examples only' if visible_only else 'Full run'}[/]  levels 1..{cur}  "
+                  f"[{DIM}](limit {self.meta['time_limit_s']}s per test)[/]")
         self.run_tests_worker(cur, visible_only, log)
 
     @work(thread=True, exclusive=True, group="tests")
@@ -1009,7 +1054,7 @@ class ProblemScreen(Screen):
         write = lambda s: self.app.call_from_thread(log.write, s)  # noqa: E731
         try:
             def on_level(entry):
-                colour, icon = (GREEN, "✓") if entry["ok"] else (PINK, "✗")
+                colour, icon = (OK, "✓") if entry["ok"] else (C1, "✗")
                 write(f"  [{colour}]{icon} {escape(runner.format_level(entry))}[/]")
             result = runner.evaluate(self.pdir, self.meta, target, visible_only, on_level=on_level)
             self.last_fail = result["first_fail"]
@@ -1021,21 +1066,21 @@ class ProblemScreen(Screen):
                 write(f"\n[{DIM}]Examples only: not logged.[/]")
                 return
             if result["consecutive"] == target:
-                write(Text("\n") + gradient(f"★ LEVELS 1..{target} PASS ★", [YELLOW, ORANGE, PINK], "bold"))
+                write(f"\n[b {OK}]✓ Levels 1..{target} pass[/]")
             rec = runner.record_run(self.meta, result["consecutive"], self.pdir, result)
             for msg in runner.after_run_messages(self.meta, rec, result["consecutive"], target, self.pdir):
                 write(escape(msg))
             self.app.call_from_thread(self.after_record)
         except Exception as e:  # noqa: BLE001
-            write(f"[{RED}]runner error: {escape(repr(e))}[/]")
+            write(f"[{BAD}]runner error: {escape(repr(e))}[/]")
         finally:
             self.busy = False
 
     def failure_renderables(self, ff):
         level, label, idx, test, r = ff
-        out = [f"[b {PINK}]✗ first failure[/]  level {level} {label} #{idx + 1}  [{ORANGE}]{r['status']}[/]"]
+        out = [f"[b {C1}]✗ first failure[/]  level {level} {label} #{idx + 1}  [{WARN}]{r['status']}[/]"]
         if r["error"]:
-            out.append(f"  [{ORANGE}]{escape(r['error'])}[/]")
+            out.append(f"  [{WARN}]{escape(r['error'])}[/]")
         class_mode = self.meta.get("mode") == "class"
         if class_mode and isinstance(r["got"], list):
             ops, exp, got = test["input"], test["expected"], r["got"]
@@ -1043,7 +1088,7 @@ class ProblemScreen(Screen):
             lo = max(0, bad - 4)
             out.append(f"  [{DIM}]ops {lo}..{bad} of {len(ops)}:[/]")
             for i in range(lo, min(bad + 1, len(ops))):
-                mark = f"[{PINK}]»[/]" if i == bad else " "
+                mark = f"[{C1}]»[/]" if i == bad else " "
                 res = escape(runner.short(got[i], 80)) if i < len(got) else "<missing>"
                 out.append(f"   {mark} {i}: {escape(runner.short(ops[i], 100))} [{DIM}]→[/] {res}")
         else:
@@ -1053,9 +1098,9 @@ class ProblemScreen(Screen):
         elif r["status"] == "tle" and r["got"] is not None:
             out.append(f"  [{DIM}]returned (too slowly):[/] {escape(runner.short(r['got'], 200))}")
         if r.get("stdout"):
-            out.append(f"  [{CYAN}]your prints:[/]")
+            out.append(f"  [{C2}]your prints:[/]")
             out += [f"    {escape(ln)}" for ln in r["stdout"].rstrip().splitlines()[:20]]
-        out.append(f"[{DIM}]press [b {CYAN}]x[/] to copy this input into Custom[/]")
+        out.append(f"[{DIM}]press [b {C2}]x[/] to copy this input into Custom[/]")
         return out
 
     def after_record(self):
@@ -1081,7 +1126,7 @@ class ProblemScreen(Screen):
         try:
             inp = json.loads(text)
         except json.JSONDecodeError as e:
-            log.write(f"[{RED}]Not valid JSON:[/] {escape(str(e))}")
+            log.write(f"[{BAD}]Not valid JSON:[/] {escape(str(e))}")
             return
         try:
             self.custom_path().write_text(text)
@@ -1113,7 +1158,7 @@ class ProblemScreen(Screen):
                     expected = ref["out"]
             parts = self.describe_custom(inp, mine, expected, valid, why)
         except Exception as e:  # noqa: BLE001
-            parts = [f"[{RED}]error: {escape(repr(e))}[/]"]
+            parts = [f"[{BAD}]error: {escape(repr(e))}[/]"]
         finally:
             def show():
                 log.clear()
@@ -1128,24 +1173,24 @@ class ProblemScreen(Screen):
         timing = f"[{DIM}]{t * 1000:.1f} ms[/]" if t is not None else ""
         class_mode = self.meta.get("mode") == "class"
         if mine.get("timeout"):
-            out.append(f"[b {RED}]⏱ Time limit exceeded[/] {escape(mine.get('error') or '')} "
+            out.append(f"[b {BAD}]⏱ Time limit exceeded[/] {escape(mine.get('error') or '')} "
                        f"[{DIM}](limit {self.meta['time_limit_s']}s)[/]")
         elif "error" in mine:
-            out.append(f"[b {RED}]✗ Runtime error[/] {escape(mine['error'])}")
+            out.append(f"[b {BAD}]✗ Runtime error[/] {escape(mine['error'])}")
         if "out" in mine and valid and not mine.get("timeout"):
             ok = runner.equal(mine["out"], expected, self.meta.get("compare", "exact"), class_mode)
-            out.append((f"[b {GREEN}]✓ Matches expected[/]" if ok else f"[b {PINK}]✗ Differs from expected[/]")
+            out.append((f"[b {OK}]✓ Matches expected[/]" if ok else f"[b {C1}]✗ Differs from expected[/]")
                        + f"   {timing}")
             if not ok:
                 out.append(diff_table(mine["out"], expected, self.meta, ops=inp if class_mode else None))
         if not valid:
-            out.append(f"[{ORANGE}]No expected output:[/] {escape(why)}   {timing}")
+            out.append(f"[{WARN}]No expected output:[/] {escape(why)}   {timing}")
         if "out" in mine:
-            out += ["", f"[b {CYAN}]Your output[/]", escape(pretty(mine["out"]))]
+            out += ["", f"[b {C2}]Your output[/]", escape(pretty(mine["out"]))]
         if valid:
-            out += ["", f"[b {CYAN}]Expected[/]", escape(pretty(expected))]
+            out += ["", f"[b {C2}]Expected[/]", escape(pretty(expected))]
         if mine.get("stdout"):
-            out += ["", f"[b {CYAN}]Your prints[/]", escape(mine["stdout"].rstrip())]
+            out += ["", f"[b {C2}]Your prints[/]", escape(mine["stdout"].rstrip())]
         return out
 
 
@@ -1170,9 +1215,6 @@ class PracticeApp(App):
     #tabs > ContentSwitcher { height: 1fr; }
     TabPane { height: 1fr; }
     Tabs { background: $surface; }
-    Tab { color: $text-muted; }
-    Tab.-active { color: $accent; text-style: bold; }
-    Underline > .underline--bar { color: $primary; background: $panel; }
     TabPane VerticalScroll { padding: 0 1; }
     Markdown { background: $background; }
     #custom-box { height: 1fr; }
@@ -1193,9 +1235,17 @@ class PracticeApp(App):
     """
 
     def on_mount(self):
-        self.register_theme(SYNTHWAVE)
-        self.theme = "synthwave84"
+        theme = load_settings().get("theme", DEFAULT_THEME)
+        self.theme = theme if theme in self.available_themes else DEFAULT_THEME
+        apply_palette(self)
         self.push_screen(HomeScreen())
+
+    def watch_theme(self, theme):
+        apply_palette(self)
+        save_settings(theme=theme)
+        for screen in self.screen_stack:
+            if hasattr(screen, "refresh_theme"):
+                screen.refresh_theme()
 
     @work(thread=True, exclusive=True, group="git")
     def git_pull(self):

@@ -3,3 +3,4 @@ __pycache__/
 *.tmp
 problems/*/.custom_input.json
 problems/*/.timer.json
+.tui_settings.json
