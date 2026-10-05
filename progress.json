@@ -87,7 +87,17 @@
       ],
       "secs_to_full_pass": null,
       "theme": "billing-ledger",
-      "tier": 2
+      "tier": 2,
+      "timed_sessions": [
+        {
+          "end": 1791196054,
+          "levels_at_end": 1,
+          "levels_at_start": 1,
+          "minutes": 90,
+          "start": 1791196026,
+          "stopped_early": true
+        }
+      ]
     }
   },
   "version": 2
