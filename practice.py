@@ -859,6 +859,7 @@ class HomeScreen(Screen):
         Binding("n", "request", "Request a topic"),
         Binding("D", "app.doctor", "Doctor"),
         Binding("a", "toggle_completions", "Autocomplete on/off"),
+        Binding("s", "toggle_dash", "Stats panel"),
         Binding("r", "refresh", "Refresh"),
         Binding("question_mark", "help", "All keys"),
         Binding("q", "app.quit", "Quit"),
@@ -884,6 +885,7 @@ class HomeScreen(Screen):
     def on_mount(self):
         table = self.query_one("#problems", DataTable)
         table.add_columns("", "Title", "Theme", "Tier", "Format", "Levels", "Status", "Extras")
+        self.query_one("#dash-wrap").display = load_settings().get("show_stats", True)
         self.action_refresh()
         table.focus()
 
@@ -1082,6 +1084,11 @@ class HomeScreen(Screen):
 
     def action_pull(self):
         self.app.git_pull()
+
+    def action_toggle_dash(self):
+        dash = self.query_one("#dash-wrap")
+        dash.display = not dash.display
+        save_settings(show_stats=dash.display)
 
     def action_toggle_completions(self):
         on = not completions_enabled()
