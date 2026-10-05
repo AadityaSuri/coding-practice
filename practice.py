@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from rich.markup import escape
+from rich.syntax import Syntax
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
@@ -196,9 +197,25 @@ class HomeScreen(Screen):
         Binding("enter", "open", "Open"),
         Binding("g", "pull", "Pull new problems"),
         Binding("p", "push", "Push progress"),
+        Binding("f", "filter", "Filter"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
+    FILTERS = ["all", "in progress", "solved", "new"]
+
+    def __init__(self):
+        super().__init__()
+        self.filter_idx = 0
+
+    def action_filter(self):
+        self.filter_idx = (self.filter_idx + 1) % len(self.FILTERS)
+        self.action_refresh()
+        self.notify(f"Showing: {self.FILTERS[self.filter_idx]}")
+
+    def keep(self, status):
+        f = self.FILTERS[self.filter_idx]
+        return (f == "all" or (f == "solved" and status == "done") or (f == "new" and status == "new")
+                or (f == "in progress" and status not in ("done", "new", "bad")))
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -232,10 +249,13 @@ class HomeScreen(Screen):
             if (pdir / "answers.md").exists():
                 notes.append("answers")
             st = status_of(meta, rec)
+            if not self.keep(st):
+                continue
             mark = {"new": "[b green]•[/]", "done": "[green]✓[/]", "bad": "[red]✗[/]"}.get(st, "[yellow]…[/]")
             table.add_row(Text.from_markup(mark), meta["title"], meta["theme"], str(meta["tier"]),
                           meta.get("format", "build"), level_dots(meta, rec), st, ", ".join(notes),
                           key=meta["id"])
+        self.sub_title = f"showing: {self.FILTERS[self.filter_idx]}  (f to change)"
         if table.row_count:
             table.move_cursor(row=min(keep or 0, table.row_count - 1))
         self.query_one("#dash", Static).update(self.dashboard(progress))
@@ -343,10 +363,38 @@ class ProblemScreen(Screen):
             if (self.pdir / "followups.md").exists():
                 with TabPane("Follow-ups", id="followups"):
                     yield VerticalScroll(Markdown(self.followups_text(), id="followups-md"))
+            with TabPane("Solution", id="solution"):
+                yield VerticalScroll(Static(id="solution-code"))
+            if self.complete():
+                yield self.reference_pane()
             if (self.pdir / "REVIEW.md").exists():
                 with TabPane("Review", id="review"):
                     yield VerticalScroll(Markdown(self.read("REVIEW.md")))
         yield Footer()
+
+    def complete(self):
+        return runner.current_level(self.meta)[1] >= self.meta["levels"]
+
+    def code_view(self, path, title=None):
+        if not path.exists():
+            return Text(f"{path.name} not found")
+        return Syntax(path.read_text(), "python", line_numbers=True, word_wrap=False,
+                      theme="monokai", indent_guides=True)
+
+    def reference_pane(self):
+        parts = [Static("[dim]Unlocked because you passed every level. This is the intended approach, "
+                        "not the only correct one.[/dim]"),
+                 Static(self.code_view(self.pdir / "_ref" / "reference.py"))]
+        if (self.pdir / "_ref" / "bugs.md").exists():
+            parts.append(Markdown(self.read("_ref/bugs.md")))
+        return TabPane("Reference", VerticalScroll(*parts), id="reference")
+
+    def refresh_solution(self):
+        self.query_one("#solution-code", Static).update(self.code_view(self.pdir / "solution.py"))
+
+    def on_tabbed_content_tab_activated(self, event):
+        if event.pane is not None and event.pane.id == "solution":
+            self.refresh_solution()
 
     def level_pane(self, lv):
         name = f"Level {lv}"
@@ -357,6 +405,7 @@ class ProblemScreen(Screen):
 
     def on_mount(self):
         self.update_status()
+        self.refresh_solution()
         cur, _ = runner.current_level(self.meta)
         self.query_one("#tabs", TabbedContent).active = f"level-{min(cur, self.unlocked())}"
         self.query_one("#custom-help", Static).update(
@@ -520,6 +569,9 @@ class ProblemScreen(Screen):
     def after_record(self):
         self.update_status()
         tabs = self.query_one("#tabs", TabbedContent)
+        if self.complete() and not self.query("#reference"):
+            tabs.add_pane(self.reference_pane(), after="solution")
+            self.notify("Problem complete: the Reference tab is now available.", timeout=6)
         new_top = self.unlocked()
         for lv in range(self.shown_levels + 1, new_top + 1):
             tabs.add_pane(self.level_pane(lv), after=f"level-{lv - 1}")

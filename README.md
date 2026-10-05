@@ -11,7 +11,7 @@ python practice.py
 
 Everything except editing happens here; `solution.py` opens in VS Code, where this repo's `.vscode/settings.json` turns off completions, snippets, parameter hints and Copilot (syntax highlighting and error squiggles stay). Open the repo folder in VS Code for those settings to apply; `e` does that for you. If the `code` command isn't on your PATH, run "Shell Command: Install 'code' command in PATH" from VS Code's command palette.
 
-Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. `enter` open · `g` git pull · `p` commit + push your work · `q` quit.
+Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. `enter` open · `f` filter (all / in progress / solved / new) · `g` git pull · `p` commit + push your work · `q` quit.
 
 Problem screen:
 
@@ -26,7 +26,7 @@ Problem screen:
 | `b` | mark the problem as broken |
 | `[` / `]` | previous / next tab; `esc` leaves the input box, then goes back |
 
-Tabs: unlocked levels, Theory (when present), Run, Custom input, Follow-ups (with your answers), Review (once written).
+Tabs: unlocked levels, Theory (when present), Run, Custom input, Follow-ups (with your answers), Solution (your current `solution.py`, read-only and syntax-highlighted; it reloads whenever you open the tab), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written). Solved problems stay in the list, so you can reopen any of them; `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
 
 ## Solving from the command line
 
