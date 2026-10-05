@@ -371,7 +371,7 @@ def load_gen(pdir):
 
 
 def code_view(code, lexer="python", highlight=None):
-    return Syntax(code, lexer, line_numbers=lexer == "python", word_wrap=False, theme=CODE_THEME,
+    return Syntax(code, lexer, line_numbers=lexer == "python", word_wrap=True, theme=CODE_THEME,
                   indent_guides=lexer == "python", background_color=CODE_BG, highlight_lines=set(highlight or ()))
 
 
@@ -2335,8 +2335,6 @@ class PracticeApp(App):
     #snap-view { border: round $primary; }
     #snap-box.-narrow { layout: vertical; }
     #snap-box.-narrow #snap-list { width: 100%; height: auto; max-height: 7; }
-    .codescroll { overflow-x: auto; }
-    .code { width: auto; min-width: 100%; }
     #history-table { height: auto; max-height: 30; }
     #timed-summary { height: auto; padding: 1 0; }
     #modal { width: 90; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: thick $primary; }
