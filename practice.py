@@ -566,6 +566,8 @@ class KeyBar(Static):
     KeyBar { height: auto; padding: 0 1; background: $panel; link-style: none; link-style-hover: bold reverse; }
     """
 
+    auto_links = False   # keys keep their colour; clicking still works
+
     def __init__(self, hide=(), **kw):
         super().__init__(**kw)
         self.hide = set(hide)
@@ -708,6 +710,11 @@ class ReplInput(Input):
 
     def action_interrupt(self):
         self.screen.repl_interrupt()
+
+
+class StatusBar(Static):
+    """Problem status: clickable bits keep their own colours (no link styling)."""
+    auto_links = False
 
 
 class SnapBox(Horizontal):
@@ -1208,7 +1215,7 @@ class ProblemScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        yield Static(id="status")
+        yield StatusBar(id="status")
         left, right = self.sides()
         with Horizontal(id="split"):
             with TabbedContent(id="tabs-left", classes="side"):
