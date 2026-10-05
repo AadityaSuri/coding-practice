@@ -5,6 +5,13 @@
       "bad": false,
       "first_run_ts": 1791188940,
       "format": "build",
+      "hints": [
+        {
+          "level": 1,
+          "n": 1,
+          "ts": 1791191574
+        }
+      ],
       "id": "2026-10-05_billing-ledger-01",
       "last_ts": 1791191339,
       "level_pass_ts": {},
