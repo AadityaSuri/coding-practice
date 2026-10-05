@@ -290,6 +290,73 @@ def ensure_notes(pdir):
     return notes
 
 
+# --------------------------------------------------------------------------
+# VS Code settings: completions toggle (AI always off)
+# --------------------------------------------------------------------------
+VSCODE_SETTINGS = ROOT / ".vscode" / "settings.json"
+AI_OFF = {
+    "editor.inlineSuggest.enabled": False,
+    "github.copilot.enable": {"*": False},
+    "github.copilot.editor.enableAutoCompletions": False,
+    "github.copilot.nextEditSuggestions.enabled": False,
+    "chat.disableAIFeatures": True,
+    "editor.inlayHints.enabled": "off",
+    "editor.codeLens": False,
+    "editor.lightbulb.enabled": "off",
+    "python.analysis.inlayHints.functionReturnTypes": False,
+    "python.analysis.inlayHints.variableTypes": False,
+    "python.analysis.inlayHints.callArgumentNames": "off",
+    "files.exclude": {"**/__pycache__": True, "**/.custom_input.json": True},
+}
+COMPLETIONS = {
+    False: {
+        "editor.quickSuggestions": {"other": "off", "comments": "off", "strings": "off"},
+        "editor.suggestOnTriggerCharacters": False,
+        "editor.wordBasedSuggestions": "off",
+        "editor.snippetSuggestions": "none",
+        "editor.acceptSuggestionOnEnter": "off",
+        "editor.acceptSuggestionOnCommitCharacter": False,
+        "editor.tabCompletion": "off",
+        "editor.parameterHints.enabled": False,
+        "editor.suggest.showWords": False,
+        "editor.suggest.showSnippets": False,
+        "python.analysis.autoImportCompletions": False,
+        "python.analysis.completeFunctionParens": False,
+    },
+    True: {
+        "editor.quickSuggestions": {"other": "on", "comments": "off", "strings": "off"},
+        "editor.suggestOnTriggerCharacters": True,
+        "editor.wordBasedSuggestions": "matchingDocuments",
+        "editor.snippetSuggestions": "inline",
+        "editor.acceptSuggestionOnEnter": "on",
+        "editor.acceptSuggestionOnCommitCharacter": True,
+        "editor.tabCompletion": "off",
+        "editor.parameterHints.enabled": True,
+        "editor.suggest.showWords": True,
+        "editor.suggest.showSnippets": True,
+        "python.analysis.autoImportCompletions": True,
+        "python.analysis.completeFunctionParens": False,
+    },
+}
+
+
+def completions_enabled():
+    try:
+        text = "\n".join(ln for ln in VSCODE_SETTINGS.read_text().splitlines() if not ln.strip().startswith("//"))
+        return json.loads(text).get("editor.suggestOnTriggerCharacters") is True
+    except (OSError, ValueError):
+        return False
+
+
+def set_completions(on):
+    header = ("// Managed by practice.py (home screen: a toggles completions).\n"
+              "// Regular completions are " + ("ON" if on else "OFF") + ". AI features (Copilot, inline/next-edit "
+              "suggestions, chat) are always off.\n")
+    VSCODE_SETTINGS.parent.mkdir(exist_ok=True)
+    VSCODE_SETTINGS.write_text(header + json.dumps({**COMPLETIONS[on], **AI_OFF}, indent=2) + "\n")
+    autosync.trigger([VSCODE_SETTINGS])
+
+
 def git(*args, timeout=120):
     try:
         p = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=timeout)
@@ -564,6 +631,7 @@ class HomeScreen(Screen):
         Binding("p", "push", "Push progress"),
         Binding("n", "request", "Request a topic"),
         Binding("D", "app.doctor", "Doctor"),
+        Binding("a", "toggle_completions", "Autocomplete on/off"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
@@ -649,6 +717,8 @@ class HomeScreen(Screen):
             f"  [{C2}]{done}[/] solved · [{C1}]{started - done}[/] in progress · {len(problems)} total",
             f"  [{C2}]{levels_done}[/] levels passed · [{C2}]{attempts}[/] test runs",
             self.sync_line(),
+            f"  [{DIM}]VS Code autocomplete:[/] " + (f"[{OK}]on[/]" if completions_enabled() else f"[{C2}]off[/]")
+            + f" [{DIM}](a to toggle · AI always off)[/]",
             "",
             h("Next problem"),
         ]
@@ -719,6 +789,13 @@ class HomeScreen(Screen):
 
     def action_pull(self):
         self.app.git_pull()
+
+    def action_toggle_completions(self):
+        on = not completions_enabled()
+        set_completions(on)
+        self.notify(f"VS Code autocomplete {'ON' if on else 'OFF'} for this repo (AI suggestions stay off). "
+                    "VS Code applies it immediately.", timeout=5)
+        self.action_refresh()
 
     def action_request(self):
         def done(text):

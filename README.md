@@ -15,7 +15,7 @@ On launch the TUI runs `git pull` in the background (it shares a lock with auto-
 
 Theme: `ctrl+p` → "Change theme" previews and switches between Textual's built-in themes (Tokyo Night by default; Catppuccin, Nord, Gruvbox, Rosé Pine, Flexoki, Dracula, Solarized, light variants...). Your choice is saved locally in `.tui_settings.json`.
 
-Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. It also lists your pending topic requests and solved problems that are due for a redo (30+ days old). `enter` open · `f` filter (all / in progress / solved / new) · `n` request a topic for a future problem · `D` doctor · `g` git pull · `p` commit + push your work · `r` refresh · `q` quit.
+Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. It also lists your pending topic requests and solved problems that are due for a redo (30+ days old). `enter` open · `f` filter (all / in progress / solved / new) · `n` request a topic for a future problem · `a` VS Code autocomplete on/off (regular completions only; AI suggestions are always off) · `D` doctor · `g` git pull · `p` commit + push your work · `r` refresh · `q` quit.
 
 Problem screen:
 
