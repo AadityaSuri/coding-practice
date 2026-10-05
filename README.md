@@ -32,7 +32,7 @@ Problem screen:
 | `p` | commit + push your solution, notes, answers, snapshots and progress |
 | `z` | Perf tab: profile your solution vs the reference on growing inputs: times, ratio, peak memory, the growth slope (~1 linear, ~2 quadratic) and the intended complexity |
 | `u` | coverage: highlights the lines of `solution.py` no test executes (Solution tab) |
-| `h` | hint from Claude Code (`claude` CLI): 1 a nudge, 2 the key idea, 3 an outline; max 3, no code, each lowers this problem's score by 0.1 (Hints tab, saved to `hints.md`) |
+| `h` | hint from Claude Code (`claude` CLI, using Claude Sonnet 5.5; override with `"hint_model"` in `.tui_settings.json`): 1 a nudge, 2 the key idea, 3 an outline; max 3, no code, each lowers this problem's score by 0.1 (Hints tab, saved to `hints.md`) |
 | `f` | rate the problem (difficulty, fun, comment); also asked automatically when you finish |
 | `R` | redo a solved problem from scratch: archives your work to `attempts/attemptN/`, resets `solution.py`; History compares attempts |
 | `d` | in Snapshots: toggle full code / diff against the previous level |
