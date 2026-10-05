@@ -63,6 +63,32 @@ def ok(msg):
     print(f"ok    {msg}")
 
 
+def check_clarifications(pdir, meta):
+    """meta.clarify: 2-4 deliberately unspecified points with authoritative answers in _ref/clarifications.json."""
+    path = pdir / "_ref" / "clarifications.json"
+    try:
+        points = json.loads(path.read_text())["points"]
+    except (OSError, ValueError, KeyError, TypeError):
+        fail("meta.clarify is true but _ref/clarifications.json is missing or not {\"points\": [...]}")
+        return
+    if not 2 <= len(points) <= 4:
+        fail(f"clarifications.json needs 2-4 points, has {len(points)}")
+    ids = set()
+    for pt in points:
+        if not all(isinstance(pt.get(k), str) and pt[k].strip() for k in ("id", "topic", "answer")) \
+                or pt.get("level") not in range(1, meta["levels"] + 1):
+            fail(f"clarification point needs id, topic, answer (strings) and a valid level: {pt}")
+            return
+        if pt["id"] in ids:
+            fail(f"duplicate clarification id {pt['id']}")
+        ids.add(pt["id"])
+    for lv in sorted({pt["level"] for pt in points}):
+        if "interviewer" not in (pdir / f"level{lv}.md").read_text().lower():
+            fail(f"level{lv}.md has unspecified points but doesn't tell the user to ask the interviewer")
+    if not errors:
+        ok(f"{len(points)} clarification points")
+
+
 def check_theory_diagrams(text):
     """THEORY.md needs >= 2 text diagrams that fit a terminal and keep their alignment."""
     import unicodedata
@@ -173,6 +199,8 @@ def check_layout(pdir):
             warn(f"{rel} has {n} non-blank lines; consider trimming scope")
     if meta["theory"]:
         check_theory_diagrams((pdir / "THEORY.md").read_text())
+    if meta.get("clarify"):
+        check_clarifications(pdir, meta)
     fu = (pdir / "followups.md").read_text()
     nq = sum(1 for line in fu.splitlines() if line.strip()[:2] in {f"{k}." for k in range(1, 10)})
     if not 2 <= nq <= 4:

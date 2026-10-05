@@ -1,6 +1,6 @@
 # Design follow-ups (ungraded)
 
-Answer in `answers.md` in this folder: a few sentences or bullets each. They're reviewed alongside your code.
+Discussed in a short live interview once you've solved the problem (press `a` in the TUI).
 
 1. Usage events stream in all month from many producers, and invoices must be ready minutes after month end. How would you compute bills incrementally, and how would you keep event-id deduplication correct when ingestion runs on 10 machines?
 2. A plan change arrives after an invoice has been finalized and sent. How would you model invoices and line items so you can issue a correction without rewriting history?

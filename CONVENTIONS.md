@@ -61,6 +61,7 @@ If solving the problem requires a concept that a strong generalist engineer woul
    - If it prints `"action": "nudge"`, an earlier problem is still unsolved, and **no new problem is generated** this run. Skip steps 4-11: push any reviews from step 2 and nothing else. The final reply is a nudge (see "Nudges" below).
    - Otherwise (`"action": "generate"`), use its `theme`, `tier`, `format`, `core_skill`, `variant_of` and `callback_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
    - **`request`** (a topic the user asked for with `pick_next.py --request` or `n` in the TUI): build the problem around it. It overrides `theme` (use the closest key of `THEMES`) and, if it names a technique, `core_skill`; keep `tier` and `format` from the spec. After the problem validates, set that request's `status` to `"used"` and `used_by` to the new id in `requests.json`, and commit it with the problem.
+   - **`clarify: true`**: leave 2-3 details deliberately unspecified and record their answers (see "Clarifying questions").
    - **`recent_feedback`** (the user's latest ratings: difficulty 1-5, fun 1-5, comment): adapt the style to the comments, e.g. less parsing, more state-over-time, shorter statements, a theme they loved. Don't change the tier yourself; the picker already uses the difficulty ratings.
 4. Research (best effort, about 5 minutes; skip if web search is unavailable): run 2-4 web searches for practical, low-level-design, machine-coding or multi-level ("progressive") interview questions, OA write-ups or engineering blog posts related to the theme or core skill. Rotate sources: big tech, AI labs, fintech, infra and observability companies, trading firms, startups, interview prep sites, real system internals (Redis, Kafka, Postgres, Linux, vLLM, git, Lucene). Prefer companies and topics not already cited in `IDEAS.md`. Append 3-6 new seeds to `IDEAS.md` in its format, skipping duplicates.
 5. Design: pick or combine seeds that fit the spec (or invent a scenario), then make it your own as described above. Mark any seed you drew on with `(used: <id>)`. Decide whether it needs `THEORY.md`.
@@ -70,7 +71,7 @@ If solving the problem requires a concept that a strong generalist engineer woul
 9. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
 10. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing but reviews and IDEAS.md seeds, and end with a failure summary containing the validator output.
 11. Commit `problems/<id>/`, `IDEAS.md` and (if a request was used) `requests.json` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
-12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `repair.py`, `doctor.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
+12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `repair.py`, `doctor.py`, `interview.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
 13. Final reply for a generated problem (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, whether it answers one of their requests, validation result, and which problems got a REVIEW.md. End with how to start: `git pull`, then `python practice.py` (the TUI also pulls on launch). No hints about the solution.
 
 ## Nudges
@@ -83,6 +84,17 @@ When the spec says `"action": "nudge"`, the final reply (it becomes the push/ema
 - The command to resume: `python practice.py` (or `python runner.py <folder>`), and that if the problem itself seems broken they can report it with `b` in the TUI (Claude repairs it) or mark it bad with `runner.py <folder> --bad "reason"` to unblock. Voluntary redos never block new problems; don't nudge about them.
 - Plain tone. No guilt-tripping, no exclamation marks, no "Don't forget!". Vary the wording between runs.
 
+## Clarifying questions (`meta.clarify`)
+
+When the spec says `clarify: true`, write the problem the way real Stripe/OpenAI rounds are given: 2-3 details that a careful engineer would ask about are deliberately left out of the level files, and the user asks the interviewer about them from the TUI (`i`), which answers through Claude Sonnet 5.5 from your authoritative answers. Asking is free.
+
+- Choose details a good candidate *should* ask about: tie-breaks, boundary inclusivity, ordering guarantees, what to do with duplicates or unknown ids, rounding, empty inputs. Never hide the core of the problem, and never something no one would think to ask.
+- The tests must depend on each hidden detail (otherwise there's nothing to learn), and each must have exactly one correct answer.
+- Put them in `_ref/clarifications.json`: `{"points": [{"id": "c1", "level": 2, "topic": "same-day changes", "answer": "Changes on the same day apply in input order; tests never ..."}]}`. `level` is where the detail first matters; the interviewer only reveals points for levels the user has unlocked. Write each `answer` as the precise rule the reference implements.
+- In each level file that has a hidden point, say plainly that some details are intentionally unspecified and that they should ask the interviewer (press `i`), without hinting at which ones. The validator checks this.
+- Examples must not give the hidden answers away, and `gen_tests.valid()` must accept inputs whichever way the user guessed (it checks the format, not the hidden rules).
+- `meta.clarify` is `true`; leave it out (or `false`) otherwise.
+
 ## Code review (`REVIEW.md`)
 
 Review the user's passing `solution.py` the way a strong interviewer at Stripe or OpenAI grades code quality after the tests pass. You may read `_ref/` to compare approaches; never paste the reference. Be specific, cite line numbers, and keep it to what matters, about one screen:
@@ -94,7 +106,8 @@ Review the user's passing `solution.py` the way a strong interviewer at Stripe o
 - **Python**: idioms that would make the code shorter or clearer (collections, bisect, heapq, dataclasses, generators).
 - **Problem issues**: if `REPAIRS.md` exists, don't hold time lost to a fixed defect against them.
 - **Help used**: if `hints.md` exists, note what the hints unblocked and what that says about the gap to close. If this is a redo (`attempts/attempt<N>/` exists, `progress.json` has `previous_attempts`), compare with the earlier attempt: time taken, test runs, and how the design changed.
-- **Design follow-ups**: if `answers.md` exists, respond to each answer: what's right, what's missing, what an interviewer would push on next. If it doesn't, list the follow-up questions as still open.
+- **Design follow-ups**: if `interview.md` exists (the live follow-up interview, ending with `<!-- interview complete -->` when finished), grade it like an interviewer's debrief: for each question, what was strong, what was missing or wrong, and what they should be able to say next time. Note whether probes were needed to get there. If only the older `answers.md` exists, review that instead. If neither, list the follow-up questions as still open and remind them to press `a` in the TUI.
+- **Clarifying questions**: if the problem has `meta.clarify`, read `clarifications.md` (their questions and the answers) against `_ref/clarifications.json`: which hidden points they asked about before coding, which they discovered only through failing tests or never asked, and whether their questions were well-targeted.
 - **One thing to practise next.**
 
 Header line: `Reviewed <date> against solution.py at commit <short sha>`.
@@ -133,7 +146,7 @@ Time complexity matters, but on the higher levels of a problem, where the system
 
 ## Design follow-ups (`followups.md`)
 
-Every problem has `followups.md` with 2-4 numbered, ungraded discussion questions an interviewer would ask after the code works: scaling out ("across 10 machines"), concurrency, failure and recovery, persistence, observability, API evolution, or trade-offs between two designs. Specific to this system, not generic. The file starts with: "Answer in `answers.md` in this folder: a few sentences or bullets each. They're reviewed alongside your code."
+Every problem has `followups.md` with 2-4 numbered, ungraded discussion questions an interviewer would ask after the code works: scaling out ("across 10 machines"), concurrency, failure and recovery, persistence, observability, API evolution, or trade-offs between two designs. Specific to this system, not generic, and each answerable in a few spoken sentences. The user discusses them in a live interview with Claude Sonnet 5.5 once the problem is solved (TUI `a`, `interview.py`), which asks them in order and probes weak answers; the transcript (`interview.md`) is reviewed. The file starts with: "Discussed in a short live interview once you've solved the problem (press `a` in the TUI)." followed by the numbered questions (`1. ...`), one per line.
 
 ## Interface modes (`meta.mode`)
 
@@ -157,10 +170,11 @@ _ref/brute.py             independent naive implementation of the same spec
 _ref/gen_tests.py         generators
 _ref/starter.py           exact copy of the starting solution.py (used to detect edits)
 _ref/bugs.md              bug-squash only: the planted bugs
+_ref/clarifications.json  only when meta.clarify: the deliberately unspecified details and their answers
 harness.py                only for mode=custom
 ```
 
-Created later by the user's tools (never by the generator): `answers.md` (follow-up answers), `notes.md` (planning notes), `hints.md` (hints they asked for), `snapshots/level<N>.py` (their solution when each level first passed), `attempts/attempt<N>/` (archived work from a redo), `REPAIRS.md` (issues the user reported and how `repair.py` resolved them). Local only, gitignored: `.custom_input.json`, `.timer.json`. Added by the scheduled run later: `REVIEW.md`.
+Created later by the user's tools (never by the generator): `answers.md` (follow-up answers), `notes.md` (planning notes), `hints.md` (hints they asked for), `snapshots/level<N>.py` (their solution when each level first passed), `attempts/attempt<N>/` (archived work from a redo), `interview.md` (the live follow-up interview transcript), `clarifications.md` (clarifying questions and the interviewer's answers), `REPAIRS.md` (issues the user reported and how `repair.py` resolved them). Local only, gitignored: `.custom_input.json`, `.timer.json`. Added by the scheduled run later: `REVIEW.md`.
 
 Repository-level files the scheduled run reads: `progress.json` (never edit), `requests.json` (topic requests; mark used ones), `IDEAS.md` (append seeds).
 
@@ -195,7 +209,7 @@ Repository-level files the scheduled run reads: `progress.json` (never edit), `r
 }
 ```
 
-Add `"callback_of": "<id>"` for callbacks and `"memory_limit_mb": <int>` only when memory is part of the problem. `theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short kebab-case tags for the core mechanisms used, preferably from `SKILLS`.
+Add `"clarify": true` when the spec asks for it, `"callback_of": "<id>"` for callbacks and `"memory_limit_mb": <int>` only when memory is part of the problem. `theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short kebab-case tags for the core mechanisms used, preferably from `SKILLS`.
 
 `_ref/brute.py` is written from the statement, not from the reference: replay day by day, rescan all history, recompute everything per query. It may not import the reference. It only has to be fast on `small` inputs. It doubles as the "natural naive approach" for the efficiency check, so make it the straightforward version a candidate would plausibly write first, not something artificially slow.
 

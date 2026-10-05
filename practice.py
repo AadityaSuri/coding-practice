@@ -35,12 +35,13 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
-from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Markdown, OptionList, RichLog,
+from textual.widgets import (Button, DataTable, Header, Input, Label, Markdown, OptionList, RichLog,
                              Static, Tab, TabbedContent, TabPane, Tabs, TextArea)
 
 import autosync
 import doctor
 import hint
+import interview
 import repair
 import pick_next
 import runner
@@ -252,20 +253,6 @@ def open_in_editor(path):
     except OSError as e:
         return f"couldn't start editor: {e}"
     return None
-
-
-def ensure_answers(pdir):
-    ans = pdir / "answers.md"
-    if not ans.exists():
-        qs = []
-        fu = pdir / "followups.md"
-        if fu.exists():
-            for line in fu.read_text().splitlines():
-                s = line.strip()
-                if s[:2] in {f"{k}." for k in range(1, 10)}:
-                    qs.append(s)
-        ans.write_text("# Answers\n\n" + "".join(f"## {q}\n\n\n" for q in qs))
-    return ans
 
 
 NOTES_TEMPLATE = """# Notes
@@ -501,6 +488,88 @@ def heatmap(counts, today, weeks=16):
 # --------------------------------------------------------------------------
 # modals
 # --------------------------------------------------------------------------
+KEY_NAMES = {"escape": "esc", "ctrl+r": "^r", "ctrl+t": "^t", "question_mark": "?", "enter": "enter",
+             "left": "←", "right": "→", "up": "↑", "down": "↓", "pageup": "PgUp", "pagedown": "PgDn",
+             "left_square_bracket": "[", "right_square_bracket": "]"}
+
+
+def key_name(key):
+    return KEY_NAMES.get(key.split(",")[0], key.split(",")[0])
+
+
+class KeyBar(Static):
+    """Every shown key of the screen, wrapped onto as many lines as needed (unlike Footer, never truncates).
+
+    Keys are clickable. `keys` filters which bindings appear (by action name)."""
+
+    DEFAULT_CSS = """
+    KeyBar { height: auto; padding: 0 1; background: $panel; link-style: none; link-style-hover: bold reverse; }
+    """
+
+    def __init__(self, hide=(), **kw):
+        super().__init__(**kw)
+        self.hide = set(hide)
+
+    def on_mount(self):
+        self.refresh_keys()
+
+    def refresh_keys(self):
+        self.items = []
+        for b in self.screen.BINDINGS:
+            if not b.show or b.action in self.hide:
+                continue
+            action = b.action if b.action.startswith("app.") else f"screen.{b.action}"
+            key, desc = key_name(b.key), b.description
+            self.items.append((len(key) + 1 + len(desc),
+                               f"[@click={action}][b {C2}]{escape(key)}[/] {escape(desc)}[/]"))
+        self.pack()
+
+    def on_resize(self, event):
+        self.pack()
+
+    def pack(self):
+        """Greedy line packing so an item is never split across lines."""
+        if not getattr(self, "items", None):
+            return
+        width = max(20, (self.size.width or self.app.size.width) - 2)
+        sep, sep_len = f" [{DIM}]·[/] ", 3
+        lines, cur, cur_len = [], [], 0
+        for n, markup in self.items:
+            add = n if not cur else n + sep_len
+            if cur and cur_len + add > width:
+                lines.append(sep.join(cur))
+                cur, cur_len = [], 0
+                add = n
+            cur.append(markup)
+            cur_len += add
+        if cur:
+            lines.append(sep.join(cur))
+        self.update("\n".join(lines))
+
+
+class HelpModal(ModalScreen):
+    BINDINGS = [Binding("escape,q,question_mark", "dismiss", "Close")]
+
+    def __init__(self, screen):
+        super().__init__()
+        self.target = screen
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal"):
+            yield Label(f"[b {C1}]All keys[/]  [{DIM}]esc to close[/]")
+            yield RichLog(wrap=True, markup=True, id="modal-log")
+
+    def on_mount(self):
+        log = self.query_one("#modal-log", RichLog)
+        seen = set()
+        for b in self.target.BINDINGS:
+            label = b.description or b.action
+            if (b.key, label) in seen or not label:
+                continue
+            seen.add((b.key, label))
+            log.write(f"  [b {C2}]{escape(key_name(b.key)):>6}[/]  {escape(label)}")
+
+
 class LogModal(ModalScreen):
     BINDINGS = [Binding("escape,q,enter", "dismiss", "Close")]
 
@@ -633,6 +702,7 @@ class HomeScreen(Screen):
         Binding("D", "app.doctor", "Doctor"),
         Binding("a", "toggle_completions", "Autocomplete on/off"),
         Binding("r", "refresh", "Refresh"),
+        Binding("question_mark", "help", "All keys"),
         Binding("q", "app.quit", "Quit"),
     ]
     FILTERS = ["all", "in progress", "solved", "new"]
@@ -648,7 +718,7 @@ class HomeScreen(Screen):
             yield DataTable(id="problems", cursor_type="row", zebra_stripes=True)
             with VerticalScroll(id="dash-wrap"):
                 yield Static(id="dash")
-        yield Footer()
+        yield KeyBar(id="keybar")
 
     def on_mount(self):
         table = self.query_one("#problems", DataTable)
@@ -661,7 +731,11 @@ class HomeScreen(Screen):
 
     def refresh_theme(self):
         self.query_one("#banner", Static).update(banner())
+        self.query_one(KeyBar).refresh_keys()
         self.action_refresh()
+
+    def action_help(self):
+        self.app.push_screen(HelpModal(self))
 
     def action_filter(self):
         self.filter_idx = (self.filter_idx + 1) % len(self.FILTERS)
@@ -683,7 +757,7 @@ class HomeScreen(Screen):
             st = status_of(meta, rec)
             if not self.keep(st):
                 continue
-            extras = [name for name, f in (("theory", "THEORY.md"), ("notes", "notes.md"), ("answers", "answers.md"),
+            extras = [name for name, f in (("theory", "THEORY.md"), ("notes", "notes.md"), ("interview", "interview.md"),
                                            ("hints", "hints.md"), ("review", "REVIEW.md")) if (pdir / f).exists()]
             if rec and rec.get("redo"):
                 extras.insert(0, f"attempt {rec['redo']}")
@@ -819,33 +893,36 @@ class ProblemScreen(Screen):
         Binding("escape", "back", "Back", priority=True),
         Binding("e", "edit", "Edit (VS Code)"),
         Binding("t", "test", "Test"),
+        Binding("T", "test_level", "Test viewed level"),
         Binding("v", "visible", "Examples"),
         Binding("x", "copy_fail", "Copy failing case"),
         Binding("c", "goto_custom", "Custom"),
         Binding("ctrl+r", "custom", "Run custom", priority=True),
-        Binding("o", "notes", "Notes"),
-        Binding("ctrl+t", "timer", "Timed mode", priority=True),
-        Binding("p", "push", "Push"),
-        Binding("a", "answers", "Answers", show=False),
-        Binding("n", "next_example", "Load example", show=False),
-        Binding("d", "toggle_diff", "Snapshot diff", show=False),
-        Binding("b", "report", "Report a problem", show=False),
-        Binding("D", "app.doctor", "Doctor", show=False),
+        Binding("i", "ask", "Ask interviewer"),
         Binding("z", "profile", "Profile"),
         Binding("u", "coverage", "Coverage"),
         Binding("h", "hint", "Hint"),
-        Binding("f", "rate", "Rate", show=False),
-        Binding("R", "redo", "Redo from scratch", show=False),
+        Binding("o", "notes", "Notes"),
+        Binding("ctrl+t", "timer", "Timed mode", priority=True),
+        Binding("a", "interview", "Follow-up interview"),
+        Binding("f", "rate", "Rate"),
+        Binding("b", "report", "Report a problem"),
+        Binding("R", "redo", "Redo"),
+        Binding("p", "push", "Push"),
+        Binding("D", "app.doctor", "Doctor"),
+        Binding("question_mark", "help", "All keys"),
+        Binding("n", "next_example", "Load example (Custom tab)", show=False),
+        Binding("d", "toggle_diff", "Snapshot diff (Snapshots tab)", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
         # priority so they keep working after clicking into a pane; skipped inside text inputs
         Binding("left", "tab_keys(-1)", "Prev tab", show=False, priority=True),
         Binding("right", "tab_keys(1)", "Next tab", show=False, priority=True),
         # when the tab bar has focus, up/down/page keys scroll the active tab's content
-        Binding("down", "scroll_pane(3)", show=False),
-        Binding("up", "scroll_pane(-3)", show=False),
-        Binding("pagedown", "scroll_pane(20)", show=False),
-        Binding("pageup", "scroll_pane(-20)", show=False),
+        Binding("down", "scroll_pane(3)", "Scroll", show=False),
+        Binding("up", "scroll_pane(-3)", "Scroll", show=False),
+        Binding("pagedown", "scroll_pane(20)", "Scroll a page", show=False),
+        Binding("pageup", "scroll_pane(-20)", "Scroll a page", show=False),
     ]
 
     def __init__(self, pdir):
@@ -860,6 +937,8 @@ class ProblemScreen(Screen):
         self.snap_selected = None
         self.cov = None            # last coverage result and the source it was computed on
         self.asked_rating = False
+        self.sel_level = None      # level tab last viewed; T, z and u act on it
+        self.visible_status = {}   # level -> [status of each visible example] from the last run
 
     # ---- layout
     def compose(self) -> ComposeResult:
@@ -871,6 +950,11 @@ class ProblemScreen(Screen):
             if (self.pdir / "THEORY.md").exists():
                 with TabPane("Theory", id="theory"):
                     yield VerticalScroll(Markdown(self.read("THEORY.md")))
+            with TabPane("Tests", id="tests"):
+                yield VerticalScroll(Static(id="tests-view"))
+            if self.meta.get("clarify"):
+                with TabPane("Interviewer", id="interviewer"):
+                    yield VerticalScroll(Markdown(id="clarify-md"))
             with TabPane("Run", id="run"):
                 yield RichLog(id="run-log", wrap=True, markup=True)
             with TabPane("Perf", id="perf"):
@@ -906,7 +990,7 @@ class ProblemScreen(Screen):
             if (self.pdir / "REVIEW.md").exists():
                 with TabPane("Review", id="review"):
                     yield VerticalScroll(Markdown(self.read("REVIEW.md")))
-        yield Footer()
+        yield KeyBar(hide=() if self.meta.get("clarify") else ("ask",), id="keybar")
 
     def level_pane(self, lv):
         name = f"Lv{lv}" + ("·pre" if lv <= self.meta.get("prefilled_levels", 0) else "")
@@ -922,7 +1006,11 @@ class ProblemScreen(Screen):
         return TabPane("Reference", VerticalScroll(*parts), id="reference")
 
     def on_mount(self):
+        self.sel_level = self.unlocked()
         self.update_status()
+        self.refresh_tests()
+        if self.meta.get("clarify"):
+            self.refresh_clarify()
         self.refresh_solution()
         self.refresh_notes()
         self.refresh_snapshots()
@@ -934,8 +1022,9 @@ class ProblemScreen(Screen):
             f"[{C2}]Custom input[/] as JSON (" + ("an args list" if mode == "function" else
                                                   "a list of [method, args...] ops" if mode == "class"
                                                   else "the harness input") +
-            f"). [{DIM}]Expected output is shown only if the input satisfies the constraints of your current "
-            f"level. Esc leaves the editor so shortcut keys work again.[/]")
+            f"). [{DIM}]n loads the visible examples (also listed in the Tests tab). Expected output is shown "
+            f"only if the input satisfies the constraints of your current level. Esc leaves the editor so "
+            f"shortcut keys work again.[/]")
         self.set_interval(1, self.tick)
         if (self.pdir / "THEORY.md").exists() and runner.current_level(self.meta)[1] <= self.meta.get("prefilled_levels", 0):
             self.notify("This problem has a THEORY.md. Read the Theory tab first.", timeout=6)
@@ -947,9 +1036,14 @@ class ProblemScreen(Screen):
 
     def followups_text(self):
         text = self.read("followups.md")
-        ans = self.pdir / "answers.md"
-        if ans.exists():
-            text += "\n\n---\n\n" + ans.read_text()
+        tr = interview.transcript_path(self.pdir)
+        if tr.exists():
+            text += "\n\n---\n\n" + tr.read_text().replace("<!-- interview complete -->", "*Interview complete.*")
+        elif (self.pdir / "answers.md").exists():
+            text += "\n\n---\n\n" + (self.pdir / "answers.md").read_text()
+        else:
+            text += ("\n\n---\n\n*Once you've solved the problem, press **a** for a short live interview on these "
+                     "questions. The transcript is reviewed by the next scheduled run.*")
         return text
 
     def complete(self):
@@ -982,6 +1076,8 @@ class ProblemScreen(Screen):
 
     # ---- refreshers
     def refresh_theme(self):
+        self.query_one(KeyBar).refresh_keys()
+        self.refresh_tests()
         self.update_status()
         self.refresh_solution()
         self.refresh_snapshots()
@@ -1005,6 +1101,11 @@ class ProblemScreen(Screen):
             bits.append(f"[{WARN}]theory[/]")
         timer = self.timer_text()
         line2 = f"[{DIM}]{self.pdir.relative_to(ROOT)}/solution.py[/]"
+        if self.sel_level:
+            line2 += f"    [{DIM}]viewing[/] [b {C2}]Lv{self.sel_level}[/] [{DIM}](T / z / u act on it)[/]"
+        if self.meta.get("clarify"):
+            seen, total = interview.clarified(self.meta, self.pdir)
+            line2 += f"    [{WARN}]has unspecified details: ask the interviewer (i)[/] [{DIM}]{len(seen)} clarified[/]"
         if timer:
             line2 += "    " + timer
         self.query_one("#status", Static).update(sep.join(bits) + "\n" + line2)
@@ -1127,6 +1228,9 @@ class ProblemScreen(Screen):
 
     def on_tabbed_content_tab_activated(self, event):
         pid = event.pane.id if event.pane is not None else None
+        if pid and pid.startswith("level-"):
+            self.sel_level = int(pid.split("-")[1])
+            self.update_status()
         if pid == "solution":
             self.refresh_solution()
         elif pid == "notes":
@@ -1171,10 +1275,92 @@ class ProblemScreen(Screen):
         self.notify(err or "Opened solution.py in VS Code. Save, then press t here.",
                     severity="error" if err else "information")
 
-    def action_answers(self):
-        err = open_in_editor(ensure_answers(self.pdir))
-        self.notify(err or "Opened answers.md. It's committed with your solution and reviewed.",
-                    severity="error" if err else "information")
+    def action_help(self):
+        self.app.push_screen(HelpModal(self))
+
+    def action_interview(self):
+        if not interview.followup_questions(self.pdir):
+            self.notify("This problem has no follow-up questions.")
+            return
+        if not self.complete():
+            self.notify("The follow-up interview opens once you've passed every level.")
+            return
+        if not interview.available():
+            self.notify("The interview needs the `claude` command (Claude Code). Press D to check your setup.",
+                        severity="error", timeout=6)
+            return
+        self.app.push_screen(InterviewScreen(self.pdir))
+
+    # ---- clarifying questions
+    def refresh_clarify(self):
+        if not self.query("#clarify-md"):
+            return
+        seen, _ = interview.clarified(self.meta, self.pdir)
+        intro = ("**This problem leaves some details unspecified on purpose**, as real interview rounds do. "
+                 "Ask the interviewer about anything ambiguous before coding (press **i**). Asking is free and "
+                 "expected; the answers below are part of the spec and the tests depend on them.\n\n"
+                 f"Details clarified so far: **{len(seen)}**\n\n---\n")
+        path = self.pdir / "clarifications.md"
+        self.query_one("#clarify-md", Markdown).update(intro + (path.read_text() if path.exists() else
+                                                                "*No questions yet.*"))
+
+    def action_ask(self):
+        if not self.meta.get("clarify"):
+            self.notify("This problem is fully specified: everything you need is in the level files.")
+            return
+        if not interview.available():
+            self.notify("The interviewer needs the `claude` command (Claude Code). Press D to check your setup.",
+                        severity="error", timeout=6)
+            return
+        level = self.unlocked()
+
+        def got(q):
+            if not q:
+                return
+            self.notify("Asking the interviewer...", timeout=3)
+            self.ask_worker(level, q)
+        self.app.push_screen(InputModal("Ask the interviewer a clarifying question (free, and expected):",
+                                        "e.g. are changes on the same day applied in input order?"), got)
+
+    @work(thread=True, exclusive=True, group="ask")
+    def ask_worker(self, level, q):
+        ok, ans, covered = interview.ask(self.pdir, self.meta, level, q)
+        self.app.call_from_thread(self.ask_done, ok, ans)
+
+    def ask_done(self, ok, ans):
+        if not ok:
+            self.app.push_screen(LogModal("Couldn't reach the interviewer", [escape(ans)]))
+            return
+        self.refresh_clarify()
+        self.update_status()
+        tabs = self.query_one("#tabs", TabbedContent)
+        tabs.query_one(Tabs).focus()
+        tabs.active = "interviewer"
+
+    # ---- visible tests
+    def refresh_tests(self):
+        from rich.console import Group
+        parts = [Text.from_markup(f"[{DIM}]The visible test cases are the examples in each level's statement. "
+                                  f"v runs them (not logged); in the Custom tab, n loads them so you can edit "
+                                  f"and run them.[/]\n")]
+        icon = {"pass": f"[{OK}]✓ pass[/]", "fail": f"[{BAD}]✗ fail[/]", "error": f"[{BAD}]✗ error[/]",
+                "tle": f"[{BAD}]✗ too slow[/]", "mle": f"[{BAD}]✗ memory[/]"}
+        for lv in range(1, self.unlocked() + 1):
+            try:
+                cases = runner.load_level(self.pdir, lv)["visible"]
+            except (OSError, ValueError):
+                continue
+            parts.append(Text.from_markup(f"[b {C1}]Level {lv}[/]  [{DIM}]{len(cases)} visible case(s)[/]"))
+            statuses = self.visible_status.get(lv, [])
+            for i, case in enumerate(cases):
+                st = icon.get(statuses[i], "") if i < len(statuses) else f"[{DIM}]not run yet[/]"
+                parts.append(Text.from_markup(f"\n  [b]Example {i + 1}[/]   {st}"))
+                parts.append(Text.from_markup(f"  [{DIM}]input[/]"))
+                parts.append(code_view(format_args(case["input"]), "json"))
+                parts.append(Text.from_markup(f"  [{DIM}]expected[/]"))
+                parts.append(code_view(pretty(case["expected"]), "json"))
+            parts.append(Text(""))
+        self.query_one("#tests-view", Static).update(Group(*parts))
 
     def action_notes(self):
         err = open_in_editor(ensure_notes(self.pdir))
@@ -1288,6 +1474,20 @@ class ProblemScreen(Screen):
     def action_visible(self):
         self.start_tests(visible_only=True)
 
+    def action_test_level(self):
+        if self.busy:
+            self.notify("A run is already in progress.")
+            return
+        lv = self.sel_level or self.unlocked()
+        self.busy = True
+        tabs = self.query_one("#tabs", TabbedContent)
+        tabs.query_one(Tabs).focus()
+        tabs.active = "run"
+        log = self.query_one("#run-log", RichLog)
+        log.clear()
+        log.write(f"[b {C1}]▶ Level {lv} only[/]  [{DIM}](not logged; limit {self.meta['time_limit_s']}s per test)[/]")
+        self.run_tests_worker(lv, False, log, only=lv)
+
     # ---- timed mode
     def load_timer(self):
         try:
@@ -1380,18 +1580,27 @@ class ProblemScreen(Screen):
         self.run_tests_worker(cur, visible_only, log)
 
     @work(thread=True, exclusive=True, group="tests")
-    def run_tests_worker(self, target, visible_only, log):
+    def run_tests_worker(self, target, visible_only, log, only=None):
         write = lambda s: self.app.call_from_thread(log.write, s)  # noqa: E731
         try:
             def on_level(entry):
                 colour, icon = (OK, "✓") if entry["ok"] else (C1, "✗")
                 write(f"  [{colour}]{icon} {escape(runner.format_level(entry))}[/]")
-            result = runner.evaluate(self.pdir, self.meta, target, visible_only, on_level=on_level)
+            result = runner.evaluate(self.pdir, self.meta, target, visible_only, on_level=on_level, only=only)
             self.last_fail = result["first_fail"]
+            for e in result["levels"]:
+                if "visible_status" in e:
+                    self.visible_status[e["level"]] = e["visible_status"]
+            self.app.call_from_thread(self.refresh_tests)
             if result["first_fail"]:
                 write("")
                 for part in self.failure_renderables(result["first_fail"]):
                     write(part)
+            if only:
+                ok = all(e["ok"] for e in result["levels"])
+                write(f"\n[b {OK}]✓ Level {only} passes[/]" if ok else "")
+                write(f"[{DIM}]Single-level run: not logged. t runs the full, logged suite.[/]")
+                return
             if visible_only:
                 write(f"\n[{DIM}]Examples only: not logged.[/]")
                 return
@@ -1455,6 +1664,14 @@ class ProblemScreen(Screen):
             if result:
                 runner.record_rating(self.meta, *result)
                 self.notify("Thanks. Your rating feeds the next problems.")
+            if (self.complete() and interview.followup_questions(self.pdir) and not interview.is_done(self.pdir)
+                    and interview.available()):
+                def go(yes):
+                    if yes:
+                        self.app.push_screen(InterviewScreen(self.pdir))
+                self.app.push_screen(ConfirmModal(
+                    "[b]Start the follow-up interview now?[/]\n\nA short live conversation on the design follow-ups "
+                    "(about 10 minutes). You can pause anytime with esc and continue later with a."), go)
         self.app.push_screen(RatingModal(self.meta["title"]), done)
 
     def action_redo(self):
@@ -1471,7 +1688,7 @@ class ProblemScreen(Screen):
             self.app.push_screen(ProblemScreen(self.pdir))
             self.app.notify(f"Attempt {n} archived to attempts/attempt{n}/. Starting fresh from the starter code.")
         self.app.push_screen(ConfirmModal(
-            f"[b]Redo from scratch?[/]\n\nYour solution, snapshots, notes, answers, hints and review move to "
+            f"[b]Redo from scratch?[/]\n\nYour solution, snapshots, notes, interview, hints and review move to "
             f"[{C2}]attempts/attempt{n}/[/] and solution.py goes back to the starter code. Your stats keep the first "
             f"attempt; the new one is tracked separately so you can compare."), done)
 
@@ -1520,7 +1737,7 @@ class ProblemScreen(Screen):
         if self.busy:
             self.notify("A run is already in progress.")
             return
-        level = runner.current_level(self.meta)[0]
+        level = self.sel_level or runner.current_level(self.meta)[0]
         self.busy = True
         tabs = self.query_one("#tabs", TabbedContent)
         tabs.query_one(Tabs).focus()
@@ -1569,8 +1786,8 @@ class ProblemScreen(Screen):
             self.notify("A run is already in progress.")
             return
         self.busy = True
-        level = self.unlocked()
-        self.notify(f"Measuring coverage over levels 1..{level} (large tests excluded)...", timeout=4)
+        level = self.sel_level or self.unlocked()
+        self.notify(f"Measuring coverage over levels 1..{level} (the viewed level; large tests excluded)...", timeout=4)
         self.coverage_worker(level)
 
     @work(thread=True, exclusive=True, group="tests")
@@ -1677,12 +1894,123 @@ class ProblemScreen(Screen):
 # --------------------------------------------------------------------------
 # app
 # --------------------------------------------------------------------------
+class InterviewScreen(Screen):
+    """Live follow-up interview with Claude (Sonnet 5.5). Transcript: interview.md."""
+    BINDINGS = [
+        Binding("escape", "back", "Pause & back", priority=True),
+        Binding("ctrl+n", "restart", "Start over", priority=True),
+        Binding("question_mark", "help", "All keys", show=False),
+    ]
+
+    def __init__(self, pdir):
+        super().__init__()
+        self.pdir = Path(pdir).resolve()
+        self.meta = runner.load_meta(self.pdir)
+        self.waiting = False
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        yield Static(id="iv-title")
+        yield RichLog(id="iv-log", wrap=True, markup=True)
+        yield Input(placeholder="Your answer (enter to send)", id="iv-input")
+        yield KeyBar(id="keybar")
+
+    def on_mount(self):
+        self.query_one("#iv-title", Static).update(
+            f"[b {C1}]Follow-up interview[/] · {escape(self.meta['title'])}  [{DIM}]{interview.model()} · "
+            f"{len(interview.followup_questions(self.pdir))} questions · answer like you would out loud; "
+            f"the transcript is reviewed by the next scheduled run[/]")
+        log = self.query_one("#iv-log", RichLog)
+        for role, text in interview.load_transcript(self.pdir):
+            self.show(role, text)
+        if interview.is_done(self.pdir):
+            self.finish()
+        elif not interview.load_transcript(self.pdir) or interview.load_transcript(self.pdir)[-1][0] == "you":
+            self.ask_next(None)
+        else:
+            self.query_one("#iv-input", Input).focus()
+        log.scroll_end(animate=False)
+
+    def show(self, role, text):
+        log = self.query_one("#iv-log", RichLog)
+        who = f"[b {C1}]Interviewer[/]" if role == "interviewer" else f"[b {C2}]You[/]"
+        log.write(Text.from_markup(f"\n{who}"))
+        log.write(escape(text))
+
+    def ask_next(self, answer):
+        self.waiting = True
+        inp = self.query_one("#iv-input", Input)
+        inp.disabled = True
+        inp.placeholder = "Interviewer is thinking..."
+        self.turn_worker(answer)
+
+    @work(thread=True, exclusive=True, group="interview")
+    def turn_worker(self, answer):
+        ok, msg, done = interview.next_interviewer_turn(self.pdir, self.meta, answer)
+        self.app.call_from_thread(self.turn_done, ok, msg, done)
+
+    def turn_done(self, ok, msg, done):
+        self.waiting = False
+        inp = self.query_one("#iv-input", Input)
+        if not ok:
+            inp.disabled = False
+            inp.placeholder = "Your answer (enter to send)"
+            self.app.push_screen(LogModal("Couldn't reach the interviewer", [escape(msg)]))
+            return
+        self.show("interviewer", msg)
+        if done:
+            self.finish()
+        else:
+            inp.disabled = False
+            inp.placeholder = "Your answer (enter to send)"
+            inp.focus()
+
+    def finish(self):
+        inp = self.query_one("#iv-input", Input)
+        inp.disabled = True
+        inp.placeholder = "Interview complete. Saved to interview.md; esc to go back."
+        self.query_one("#iv-log", RichLog).write(Text.from_markup(
+            f"\n[b {OK}]Interview complete.[/] [{DIM}]Saved to interview.md and pushed; the next scheduled run "
+            f"reviews it with your code. ctrl+n starts over.[/]"))
+
+    def on_input_submitted(self, event):
+        text = event.value.strip()
+        if not text or self.waiting:
+            return
+        event.input.value = ""
+        self.show("you", text)
+        self.ask_next(text)
+
+    def action_back(self):
+        self.app.pop_screen()
+
+    def action_help(self):
+        self.app.push_screen(HelpModal(self))
+
+    def action_restart(self):
+        if self.waiting:
+            return
+
+        def done(yes):
+            if yes:
+                interview.restart(self.pdir)
+                self.app.pop_screen()
+                self.app.push_screen(InterviewScreen(self.pdir))
+        self.app.push_screen(ConfirmModal("[b]Start the interview over?[/]\n\nThe current transcript is kept as "
+                                          "interview.N.md; only the new one is reviewed."), done)
+
+    def refresh_theme(self):
+        self.query_one(KeyBar).refresh_keys()
+
+
 class PracticeApp(App):
     TITLE = "CODING // PRACTICE"
     CSS = """
     Screen { background: $background; }
     Header { background: $panel; color: $secondary; text-style: bold; }
-    Footer { background: $panel; }
+    #iv-title { height: auto; padding: 0 1; background: $panel; }
+    #iv-log { height: 1fr; border: round $primary; background: $background; padding: 0 1; }
+    #iv-input { margin: 0 0 1 0; }
     #banner { height: auto; padding: 1 2 0 2; background: $surface; }
     #home-body { height: 1fr; }
     #problems { width: 2fr; background: $background; }

@@ -195,7 +195,7 @@ RATED_EASY, RATED_HARD = 2, 4
 HINT_PENALTY, MAX_HINT_PENALTY = 0.1, 0.3
 # Topic requests (pick_next.py --request "..." / TUI n on the home screen).
 REQUESTS = ROOT / "requests.json"
-SCHEDULE_DAYS = (2, 5)         # Wed/Sat, matching the scheduled task (used for nudge counts)
+SCHEDULE_DAYS = (0, 2, 5)      # Mon/Wed/Sat, matching the scheduled task (used for nudge counts)
 SCHEDULE_TIME = (12, 53)       # local time of the scheduled run
 SKIPPED_DATES = {"2026-10-05"}  # one-off skipped runs
 
@@ -204,6 +204,9 @@ SKIPPED_DATES = {"2026-10-05"}  # one-off skipped runs
 #   extend:     solution.py is a few hundred lines of existing code covering the first levels; add features.
 #   callback:   extends one of YOUR earlier fully-solved problems, starting from your own solution.py.
 FORMAT_SHARES = {"bug-squash": 0.12, "extend": 0.12}
+# Share of build/extend problems that deliberately leave 2-3 details unspecified, to be asked
+# about with the interviewer (TUI: i). See CONVENTIONS "Clarifying questions".
+CLARIFY_SHARE = 0.3
 CALLBACK_MIN_AGE_DAYS = 14     # only problems you first ran at least this long ago
 CALLBACK_GAP_DAYS = 14         # at most one callback per this many days
 CALLBACK_CHANCE = 0.5          # when a callback is possible, how often to take it
@@ -501,6 +504,8 @@ def pick(rng, explain=False):
     if explain and cap < MAX_TIER:
         out_lines.insert(1, f"  early-months ceiling: tier <= {cap} today ({TIER_CAPS})")
     spec["action"] = "generate"
+    spec["clarify"] = spec.get("format") in ("build", "extend") and not spec.get("variant_of") \
+        and rng.random() < CLARIFY_SHARE
     reqs = pending_requests()
     if reqs:
         spec["request"] = {"id": reqs[0]["id"], "text": reqs[0]["text"]}

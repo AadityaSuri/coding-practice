@@ -137,6 +137,8 @@ def check_claude():
         out.append((OK, "hint model", hint.hint_model(), ""))
         import repair
         out.append((OK, "repair model", repair.repair_model(), ""))
+        import interview
+        out.append((OK, "interviewer model", interview.model(), ""))
     except Exception:  # noqa: BLE001
         pass
     return out

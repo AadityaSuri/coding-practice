@@ -4,6 +4,7 @@
 Usage:
     python runner.py problems/<id>              test up to your current level (cumulative), log it
     python runner.py problems/<id> --level 2    test levels 1..2 regardless of progress
+    python runner.py problems/<id> --only 1     test just level 1 (never logged)
     python runner.py problems/<id> --visible    only the visible examples, not logged
     python runner.py problems/<id> --no-record  don't write progress.json
     python runner.py problems/<id> --bad "why"  mark the problem as broken (excluded from stats)
@@ -275,17 +276,18 @@ def load_level(pdir, level):
     return json.loads((Path(pdir) / "tests" / f"level{level}.json").read_text())
 
 
-def evaluate(pdir, meta, target, visible_only=False, on_level=None, on_result=None):
-    """Run levels 1..target. Returns {"levels": [...], "consecutive": int, "first_fail": tuple|None}.
+def evaluate(pdir, meta, target, visible_only=False, on_level=None, on_result=None, only=None):
+    """Run levels 1..target (or just level `only`). Returns {"levels", "consecutive", "first_fail"}.
 
-    Each level entry: {"level", "ok", "parts": [{"label", "passed", "total", "tle", "error"}]}.
-    consecutive = highest L such that levels 1..L all pass. on_level(level_entry) fires per level.
+    Each level entry: {"level", "ok", "visible_status": [...], "parts": [{"label", "passed", "total", ...}]}.
+    consecutive = highest L such that levels 1..L all pass (meaningless with `only`).
+    on_level(level_entry) fires per level.
     """
     pdir = Path(pdir).resolve()
     sol = pdir / "solution.py"
     out = {"levels": [], "consecutive": 0, "first_fail": None}
     chain_ok = True
-    for lvl in range(1, target + 1):
+    for lvl in ([only] if only else range(1, target + 1)):
         suite = load_level(pdir, lvl)
         parts = [("visible", suite["visible"])] + ([] if visible_only else [("hidden", suite["hidden"])])
         entry = {"level": lvl, "ok": True, "parts": []}
@@ -296,6 +298,8 @@ def evaluate(pdir, meta, target, visible_only=False, on_level=None, on_result=No
                     "tle": sum(r["status"] == "tle" for r in res), "error": sum(r["status"] == "error" for r in res),
                     "mle": sum(r["status"] == "mle" for r in res), "mem_kb_max": max(mems) if mems else None}
             entry["parts"].append(part)
+            if label == "visible":
+                entry["visible_status"] = [r["status"] for r in res]
             if part["passed"] < part["total"]:
                 entry["ok"] = False
                 if out["first_fail"] is None:
@@ -452,7 +456,8 @@ def record_hint(meta, pdir, level, text):
     return n
 
 
-ATTEMPT_FILES = ("solution.py", "notes.md", "answers.md", "hints.md", "REVIEW.md")
+ATTEMPT_FILES = ("solution.py", "notes.md", "answers.md", "hints.md", "REVIEW.md", "interview.md",
+                 "clarifications.md")
 
 
 def start_redo(meta, pdir):
@@ -710,7 +715,8 @@ def after_run_messages(meta, rec, consecutive, target, problem_path):
     if rec["levels_passed"] == meta["levels"]:
         msgs = ["Problem complete."]
         if (Path(problem_path) / "followups.md").exists():
-            msgs.append("Design follow-ups: see followups.md; write your answers in answers.md (reviewed with your code).")
+            msgs.append("Design follow-ups: press a in the TUI for a short live interview on them (reviewed with your "
+                        "code), or python interview.py followups <folder>.")
         msgs.append("Your solution and progress are being pushed in the background, so the next scheduled run can "
                     "review it." if auto else f"Commit your work so it can be reviewed and reused:\n  {manual}")
         return msgs
@@ -730,6 +736,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("problem_dir")
     ap.add_argument("--level", type=int)
+    ap.add_argument("--only", type=int, metavar="N", help="run just level N's tests (never logged)")
     ap.add_argument("--visible", action="store_true")
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--bad", metavar="REASON")
@@ -777,6 +784,16 @@ def main():
     target = args.level or cur
     if not 1 <= target <= meta["levels"]:
         sys.exit(f"level must be 1..{meta['levels']}")
+
+    if args.only:
+        if not 1 <= args.only <= meta["levels"]:
+            sys.exit(f"level must be 1..{meta['levels']}")
+        print(f"{meta['title']}: level {args.only} only (not logged)")
+        res = evaluate(pdir, meta, args.only, args.visible, only=args.only,
+                       on_level=lambda e: print("  " + format_level(e)))
+        if res["first_fail"]:
+            print("\n" + format_failure(meta, *res["first_fail"]))
+        return
 
     fmt = meta.get("format", "build")
     print(f"{meta['title']}  [{meta['theme']}, tier {meta['tier']}/5, {fmt}]  "

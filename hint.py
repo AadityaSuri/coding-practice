@@ -51,6 +51,8 @@ def build_context(pdir, meta, level, failure_text=""):
     for lv in range(1, level + 1):
         parts.append(f"## level{lv}.md\n" + (pdir / f"level{lv}.md").read_text())
     parts.append("## Their current solution.py\n```python\n" + (pdir / "solution.py").read_text() + "\n```")
+    if (pdir / "clarifications.md").exists():
+        parts.append("## Clarifications the interviewer gave (part of the spec)\n" + (pdir / "clarifications.md").read_text())
     if failure_text:
         parts.append("## Latest failing test\n" + failure_text)
     if (pdir / "hints.md").exists():

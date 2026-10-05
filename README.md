@@ -1,6 +1,6 @@
 # coding-practice
 
-Systems-flavoured, multi-level coding problems (billing engines, KV stores, buffer pools, batching schedulers, log processors...) generated on a schedule: Wednesdays and Saturdays, around 1pm Pacific. Each problem has 3-5 levels that extend the same single-file solution, like a progressive interview round. Theme, format and difficulty come from your history in `progress.json`; every problem is written from scratch.
+Systems-flavoured, multi-level coding problems (billing engines, KV stores, buffer pools, batching schedulers, log processors...) generated on a schedule: Mon/Wed/Sat, around 1pm Pacific. Each problem has 3-5 levels that extend the same single-file solution, like a progressive interview round. Theme, format and difficulty come from your history in `progress.json`; every problem is written from scratch.
 
 ## Terminal UI (recommended)
 
@@ -23,13 +23,16 @@ Problem screen:
 |---|---|
 | `e` | open `solution.py` in VS Code |
 | `t` | run tests for your current level (plus all earlier levels), logged; new level tabs appear when you unlock them |
+| `T` | run only the level whose tab you last viewed (e.g. go to the Lv1 tab, press `T`); not logged. `z` and `u` also act on the viewed level, shown in the status bar |
+| `i` | ask the interviewer a clarifying question (problems that deliberately leave details unspecified; free; answers become part of the spec, in the Interviewer tab) |
 | `v` | run only the visible examples (not logged) |
 | `x` | copy the last failing test's input into the Custom tab, to shrink it and poke at it |
 | `c` / `ctrl+r` | Custom tab / run it: your output vs the reference's expected output (when the input satisfies your current level's constraints), with a diff, timing and your `print()` output. `n` loads the examples |
 | `o` | open `notes.md` (a planning template) in VS Code; shown in the Notes tab |
 | `ctrl+t` | timed mode: start a countdown for the whole problem (default 90 minutes, CodeSignal-style); press again to stop. Results go to the History tab |
-| `a` | open `answers.md` (pre-filled with the follow-up questions) |
-| `p` | commit + push your solution, notes, answers, snapshots and progress |
+| `a` | follow-up interview: once you've solved the problem, Claude (Sonnet 5.5) asks the design follow-ups one at a time and probes weak answers; pause with esc, resume with `a`; transcript `interview.md` is reviewed |
+| `p` | commit + push your solution, notes, interview, snapshots and progress |
+| `?` | every key, including ones not on the key bar |
 | `z` | Perf tab: profile your solution vs the reference on growing inputs: times, ratio, peak memory, the growth slope (~1 linear, ~2 quadratic) and the intended complexity |
 | `u` | coverage: highlights the lines of `solution.py` no test executes (Solution tab) |
 | `h` | hint from Claude Code (`claude` CLI, using Claude Sonnet 5.5; override with `"hint_model"` in `.tui_settings.json`): 1 a nudge, 2 the key idea, 3 an outline; max 3, no code, each lowers this problem's score by 0.1 (Hints tab, saved to `hints.md`) |
@@ -41,7 +44,9 @@ Problem screen:
 | `←` / `→` (or `[` / `]`) | previous / next tab, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
-Tabs: unlocked levels, Theory (when present), Run, Perf, Custom, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your answers), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
+The key bar at the bottom wraps onto extra lines when the window is narrow, so every key is always visible (and clickable).
+
+Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 
 Every run shows approximate peak memory per level. Failures show a table of exactly where your output differs from the expected one (keys, indices or class-mode ops), instead of two long JSON blobs. The home dashboard has your tier, a daily streak and a 16-week activity calendar. Solved problems stay in the list; `f` filters it, and `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
 
@@ -56,13 +61,13 @@ git pull
 python runner.py problems/<id> --visible     # quick check on examples, not logged
 python runner.py problems/<id>               # full tests for your current level, logged
 # when it says "Level 2 unlocked", open level2.md and keep going
-# when complete: answer followups.md in answers.md
+# when complete: python interview.py followups problems/<id>
 # progress, solution, notes and snapshots are pushed automatically after each full run
 ```
 
 The runner tests your current level plus every earlier level (later changes can break earlier behaviour), prints per-level pass counts and peak memory, and shows the first failing case. Your pushed `progress.json` drives what comes next, and your pushed code is what gets reviewed and reused in callbacks.
 
-- `--level N` runs levels 1..N regardless of progress; `--no-record` runs without logging (or pushing).
+- `--only N` runs just level N (never logged). `--level N` runs levels 1..N regardless of progress; `--no-record` runs without logging (or pushing).
 - `--profile` / `--coverage`: the TUI's `z` / `u` (combine with `--level N`).
 - `--rate 3 4 "comment"`: rate difficulty and fun (1-5).
 - `--redo`: archive a solved problem and start it again from scratch.
@@ -70,6 +75,7 @@ The runner tests your current level plus every earlier level (later changes can 
 - `python repair.py problems/<id> "what's wrong"`: report a problem (the TUI's `b`).
 - `python doctor.py [--offline]`: setup health check (the TUI's `D`).
 - `python hint.py problems/<id>`: the next hint (needs the `claude` CLI).
+- `python interview.py ask problems/<id> "question"` / `python interview.py followups problems/<id>`: clarifying questions and the follow-up interview.
 - `python pick_next.py --request "a rate limiter with Redis-style semantics"`: queue a topic.
 - Don't open `tests/` or `_ref/` until you're done.
 
@@ -80,11 +86,11 @@ The runner tests your current level plus every earlier level (later changes can 
 - **extend** (occasionally): `solution.py` is existing, slightly messy code that already passes the first levels; add the new features without breaking it.
 - **callback** (every few weeks): extends one of your own solved problems, starting from your committed solution.
 
-Every problem ends with `followups.md`: ungraded design questions (scaling, failure, concurrency). Write answers in `answers.md`.
+Every problem ends with `followups.md`: design questions (scaling, failure, concurrency) discussed in a live interview with Claude once you've solved it. About 30% of problems also leave a few details unspecified on purpose, like real interview rounds: ask the interviewer (`i`) before coding.
 
 ## Reviews, ratings, requests, hints, redos
 
-- **Reviews:** after you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming (using your level snapshots and notes), Python idioms, hints used, feedback on your follow-up answers, and one thing to practise next.
+- **Reviews:** after you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming (using your level snapshots and notes), Python idioms, hints used, feedback on your follow-up interview and clarifying questions, and one thing to practise next.
 - **Ratings:** two problems in a row rated easy (≤2) with good scores step the tier up early; two rated hard (≥4) hold it. Your comments go to the generator, which adapts the style.
 - **Requests:** a queued topic overrides the picker's theme for the next generated problem (tier and format still come from the picker), then it's marked used in `requests.json`.
 - **Hints** lower that problem's score by 0.1 each (max 0.3), so the difficulty ramp stays honest.
