@@ -30,15 +30,24 @@ Practical, systems-flavoured coding problems in the style of progressive intervi
 
 ## Tiers
 
-| tier | levels | what it feels like | scale |
-|---|---|---|---|
-| 1 | 3 | parse + bookkeeping with dicts/lists; each level is one clear new rule; clean input | ≤ 10^4 records, efficiency irrelevant |
-| 2 | 3-4 | one level needs a deliberate data-structure choice (heap, sorted list, deque); input has mild mess (whitespace, malformed lines to skip) | ≤ 5·10^4 |
-| 3 | 4 | state over time (TTL, windows, versions, rollback, out-of-order events); last level needs an efficient approach | ≤ 10^5 ops |
-| 4 | 4 | interacting features (transactions + TTL, proration + tiers + refunds), subtle spec edge cases | ≤ 2·10^5 ops |
-| 5 | 4-5 | persistence/replay + crash recovery, deterministic concurrency simulation, oracle with a query budget, or several interacting subsystems | ≤ 2·10^5 ops |
+| tier | levels | what it feels like | efficiency from | max scale |
+|---|---|---|---|---|
+| 1 | 3 | parse + bookkeeping with dicts/lists; each level is one clear new rule; clean input | last level | 5·10^4 records |
+| 2 | 3-4 | one level needs a deliberate data-structure choice (heap, sorted list, deque); input has mild mess (whitespace, malformed lines to skip) | last 1-2 levels | 10^5 |
+| 3 | 4 | state over time (TTL, windows, versions, rollback, out-of-order events) | last 2 levels | 2·10^5 ops |
+| 4 | 4 | interacting features (transactions + TTL, proration + tiers + refunds), subtle spec edge cases | level 2-3 onward | 2·10^5 ops |
+| 5 | 4-5 | persistence/replay + crash recovery, deterministic concurrency simulation, oracle with a query budget, or several interacting subsystems | level 2-3 onward | 2·10^5 ops |
 
 Each level should take roughly 10-25 minutes. Level 1 should always be approachable.
+
+## Efficiency
+
+Time complexity matters, but on the higher levels of a problem, where the system would really be under load:
+
+- Set `meta.efficiency_level` to the first level where an efficient approach is required (see the table). From that level on, the `large` tests must be big enough that the **natural naive approach** a reasonable candidate would write first (rescanning all history per query, linear search through sorted data, re-sorting on every insert, unit-by-unit loops, O(n) list membership) exceeds `time_limit_s`, while the intended approach runs in ≤ a quarter of it. The validator enforces this by running `_ref/brute.py` on those tests: it must time out on most of them, never return wrong answers.
+- Below `efficiency_level`, keep large inputs moderate. Efficiency shouldn't be what the early levels test.
+- The statement must give real constraints (max records, max ops, value ranges) so the user can reason about complexity. Each level that raises scale says so explicitly ("up to 200,000 operations").
+- `null` only when the scenario has no meaningful scaling dimension. That should be rare; explain why in the final reply.
 
 ## Level design
 
@@ -79,6 +88,7 @@ harness.py                only for mode=custom
   "levels": 4,
   "mode": "function",
   "entry": "compute_bills",
+  "efficiency_level": 3,
   "time_limit_s": 3,
   "compare": "exact",
   "summary": "One line describing the scenario, not the solution.",
@@ -90,7 +100,7 @@ harness.py                only for mode=custom
 
 `theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short tags for the core mechanisms used.
 
-`_ref/brute.py` is written from the statement, not from the reference: replay day by day, rescan all history, recompute everything per query. It may not import the reference. It only has to be fast on `small` inputs.
+`_ref/brute.py` is written from the statement, not from the reference: replay day by day, rescan all history, recompute everything per query. It may not import the reference. It only has to be fast on `small` inputs. It doubles as the "natural naive approach" for the efficiency check, so make it the straightforward version a candidate would plausibly write first, not something artificially slow.
 
 `_ref/gen_tests.py` defines, each taking the level number:
 
@@ -99,7 +109,7 @@ harness.py                only for mode=custom
 - `edge(level)`: up to 6 edge cases for features introduced at that level.
 - `small(rng, level)`: tiny, high-variety inputs with lots of collisions and boundary values (brute must run in milliseconds). Should exercise every feature up to `level`, especially that level's.
 - `medium(rng, level)`: hundreds to a few thousand records.
-- `large(rng, level)`: near the tier's scale limit; keep each level's test file under ~4MB.
+- `large(rng, level)`: for levels ≥ `efficiency_level`, at the scale where the naive approach clearly times out, including worst-case shapes for it. Below that, moderate. Keep each level's test file under ~4MB.
 
 `rng` is a `random.Random`. Inputs for level k use only features introduced at levels ≤ k.
 

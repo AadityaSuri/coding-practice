@@ -8,7 +8,9 @@ Exit code 0 only if every check passes:
   2. per level: reference == brute on many small random inputs + edge + visible cases
   3. reference passes every level's tests through the runner within limit/4 per test
   4. starter stub runs and fails level 1 without crashing
-Warnings (don't block): brute passes every large test; most expected outputs identical.
+  5. from meta.efficiency_level on, the naive brute times out on most large tests
+     (and never gives wrong answers), so efficiency genuinely matters there
+Warnings (don't block): efficiency_level null; most expected outputs identical.
 """
 import copy
 import json
@@ -75,6 +77,11 @@ def check_layout(pdir):
         fail("mode must be function|class|custom")
     if meta["compare"] not in ("exact", "unordered", "float"):
         fail("compare must be exact|unordered|float")
+    eff = meta.get("efficiency_level", "missing")
+    if eff == "missing":
+        fail("meta.json missing 'efficiency_level' (int level, or null with a reason in the final reply)")
+    elif eff is not None and eff not in range(2, meta["levels"] + 1):
+        fail("efficiency_level must be between 2 and levels")
     if not 0.5 <= meta["time_limit_s"] <= 10:
         fail("time_limit_s must be in [0.5, 10]")
     files = ["solution.py", "_ref/reference.py", "_ref/brute.py", "_ref/gen_tests.py"]
@@ -177,16 +184,28 @@ def stub_check(pdir, meta):
 
 
 def brute_on_large(pdir, meta):
-    large = [t for lv in range(1, meta["levels"] + 1) for t in runner.load_level(pdir, lv)["hidden"]
-             if t["kind"] == "large"]
-    if not large:
-        fail("no large tests")
+    """From efficiency_level on, the naive approach (brute) must time out on most large tests."""
+    eff = meta.get("efficiency_level")
+    if eff is None:
+        warn("efficiency_level is null: no level requires an efficient approach")
         return
-    res = runner.run_tests(pdir, pdir / "_ref/brute.py", meta, large)
-    if all(r["status"] == "pass" for r in res):
-        warn("brute passes every large test (fine if efficiency isn't the point at this tier)")
-    else:
-        ok(f"brute fails {sum(r['status'] != 'pass' for r in res)}/{len(large)} large tests")
+    for lv in range(1, meta["levels"] + 1):
+        large = [t for t in runner.load_level(pdir, lv)["hidden"] if t["kind"] == "large"]
+        if not large:
+            fail(f"level {lv}: no large tests")
+            return
+        if lv < eff:
+            continue
+        res = runner.run_tests(pdir, pdir / "_ref/brute.py", meta, large)
+        slow = sum(r["status"] == "tle" for r in res)
+        wrong = [r for r in res if r["status"] in ("fail", "error")]
+        if wrong:
+            fail(f"level {lv}: brute gives wrong answers/errors on large tests ({wrong[0]['error'] or 'fail'})")
+        elif slow * 2 < len(large):
+            fail(f"level {lv}: naive brute times out on only {slow}/{len(large)} large tests; "
+                 f"efficiency must matter from level {eff} (bigger large cases or a tighter limit)")
+        else:
+            ok(f"level {lv}: naive brute times out on {slow}/{len(large)} large tests")
 
 
 def main():
