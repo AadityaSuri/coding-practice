@@ -12,11 +12,14 @@ Your "current level" is the first level you haven't passed. Running it also re-r
 every earlier level, since later changes can break earlier behaviour. Passing all
 tests up to the current level unlocks the next one: open levelN.md then.
 
-Standard library only. Each test runs in its own subprocess, so a hang or crash in
-one test can't take down the rest.
+The TUI (practice.py) uses the same functions. Standard library only. Each test runs
+in its own subprocess, so a hang or crash in one test can't take down the rest.
+Anything your solution prints is captured and shown with failures.
 """
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -27,10 +30,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PROGRESS = ROOT / "progress.json"
 SHOW_LIMIT = 400
+STDOUT_LIMIT = 4000
 
 
 # --------------------------------------------------------------------------
-# child: import the solution, execute one test, print JSON
+# child: import a solution, execute one input, print JSON
 # --------------------------------------------------------------------------
 def _load_module(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -80,14 +84,17 @@ def _child(problem_dir, solution_path):
         pass
     meta = json.loads((Path(problem_dir) / "meta.json").read_text())
     test_input = json.loads(sys.stdin.read())
+    real_stdout = sys.stdout
+    captured = io.StringIO()
     result = {}
 
     def work():
         try:
-            mod = _load_module(solution_path, "solution")
-            t0 = time.perf_counter()
-            out = _execute(meta, mod, test_input, problem_dir)
-            result["elapsed"] = time.perf_counter() - t0
+            with contextlib.redirect_stdout(captured):
+                mod = _load_module(solution_path, "solution")
+                t0 = time.perf_counter()
+                out = _execute(meta, mod, test_input, problem_dir)
+                result["elapsed"] = time.perf_counter() - t0
             result["out"] = out
         except BaseException as e:  # noqa: BLE001
             import traceback
@@ -102,6 +109,9 @@ def _child(problem_dir, solution_path):
     t = threading.Thread(target=work)
     t.start()
     t.join()
+    text = captured.getvalue()
+    if text:
+        result["stdout"] = text if len(text) <= STDOUT_LIMIT else text[:STDOUT_LIMIT] + "\n... (truncated)"
 
     def default(o):
         if isinstance(o, (set, frozenset)):
@@ -111,9 +121,10 @@ def _child(problem_dir, solution_path):
         raise TypeError(f"not JSON serializable: {type(o).__name__}")
 
     try:
-        sys.stdout.write(json.dumps(result, default=default))
+        real_stdout.write(json.dumps(result, default=default))
     except (TypeError, ValueError) as e:
-        sys.stdout.write(json.dumps({"error": f"return value not JSON-serializable: {e}"}))
+        real_stdout.write(json.dumps({"error": f"return value not JSON-serializable: {e}",
+                                      "stdout": result.get("stdout", "")}))
 
 
 # --------------------------------------------------------------------------
@@ -158,49 +169,114 @@ def equal(a, b, mode="exact", class_mode=False):
     return _one_equal(a, b, mode)
 
 
+def first_op_mismatch(meta, got, expected):
+    """Class mode: index of the first differing op output (or the shorter length)."""
+    n = min(len(got), len(expected))
+    for i in range(n):
+        if not equal(got[i], expected[i], meta.get("compare", "exact")):
+            return i
+    return n
+
+
 # --------------------------------------------------------------------------
-# core
+# running
 # --------------------------------------------------------------------------
-def run_tests(problem_dir, solution_path, meta, tests):
-    """One dict per test: status (pass/fail/tle/error), elapsed, got, error."""
-    limit = meta["time_limit_s"]
+def run_one(problem_dir, solution_path, meta, test_input, limit=None):
+    """Execute one input in a subprocess. Returns {"out"|"error", "elapsed", "stdout", "timeout"}."""
+    limit = meta["time_limit_s"] if limit is None else limit
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--child", str(problem_dir), str(solution_path)],
+            input=json.dumps(test_input), capture_output=True, text=True, timeout=limit + 2,
+        )
+    except subprocess.TimeoutExpired:
+        return {"error": f"killed after {limit + 2:.0f}s", "timeout": True, "elapsed": None}
+    try:
+        res = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        err = (proc.stderr or "no output").strip().splitlines()
+        return {"error": err[-1] if err else "crashed", "elapsed": None}
+    res.setdefault("elapsed", None)
+    if res["elapsed"] is not None and res["elapsed"] > limit:
+        res["timeout"] = True
+    return res
+
+
+def run_tests(problem_dir, solution_path, meta, tests, on_result=None):
+    """One dict per test: status (pass/fail/tle/error), elapsed, got, error, stdout."""
     class_mode = meta.get("mode") == "class"
     results = []
     for test in tests:
-        try:
-            proc = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--child", str(problem_dir), str(solution_path)],
-                input=json.dumps(test["input"]), capture_output=True, text=True, timeout=limit + 2,
-            )
-        except subprocess.TimeoutExpired:
-            results.append({"status": "tle", "elapsed": None, "got": None, "error": f"killed after {limit + 2:.0f}s"})
-            continue
-        try:
-            res = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            err = (proc.stderr or "no output").strip().splitlines()
-            results.append({"status": "error", "elapsed": None, "got": None, "error": err[-1] if err else "crashed"})
-            continue
-        if "error" in res:
-            results.append({"status": "error", "elapsed": None, "got": None, "error": res["error"]})
-        elif res["elapsed"] > limit:
-            results.append({"status": "tle", "elapsed": res["elapsed"], "got": res["out"],
-                            "error": f"{res['elapsed']:.2f}s > {limit}s"})
+        res = run_one(problem_dir, solution_path, meta, test["input"])
+        base = {"elapsed": res.get("elapsed"), "got": res.get("out"), "stdout": res.get("stdout", "")}
+        if res.get("timeout"):
+            r = {**base, "status": "tle",
+                 "error": res.get("error") or f"{res['elapsed']:.2f}s > {meta['time_limit_s']}s"}
+        elif "error" in res:
+            r = {**base, "status": "error", "error": res["error"]}
         elif equal(res["out"], test["expected"], meta.get("compare", "exact"), class_mode):
-            results.append({"status": "pass", "elapsed": res["elapsed"], "got": res["out"], "error": None})
+            r = {**base, "status": "pass", "error": None}
         else:
-            results.append({"status": "fail", "elapsed": res["elapsed"], "got": res["out"], "error": None})
+            r = {**base, "status": "fail", "error": None}
+        results.append(r)
+        if on_result:
+            on_result(r)
     return results
 
 
+def load_meta(pdir):
+    return json.loads((Path(pdir) / "meta.json").read_text())
+
+
 def load_level(pdir, level):
-    return json.loads((pdir / "tests" / f"level{level}.json").read_text())
+    return json.loads((Path(pdir) / "tests" / f"level{level}.json").read_text())
+
+
+def evaluate(pdir, meta, target, visible_only=False, on_level=None, on_result=None):
+    """Run levels 1..target. Returns {"levels": [...], "consecutive": int, "first_fail": tuple|None}.
+
+    Each level entry: {"level", "ok", "parts": [{"label", "passed", "total", "tle", "error"}]}.
+    consecutive = highest L such that levels 1..L all pass. on_level(level_entry) fires per level.
+    """
+    pdir = Path(pdir).resolve()
+    sol = pdir / "solution.py"
+    out = {"levels": [], "consecutive": 0, "first_fail": None}
+    chain_ok = True
+    for lvl in range(1, target + 1):
+        suite = load_level(pdir, lvl)
+        parts = [("visible", suite["visible"])] + ([] if visible_only else [("hidden", suite["hidden"])])
+        entry = {"level": lvl, "ok": True, "parts": []}
+        for label, tests in parts:
+            res = run_tests(pdir, sol, meta, tests, on_result)
+            part = {"label": label, "passed": sum(r["status"] == "pass" for r in res), "total": len(tests),
+                    "tle": sum(r["status"] == "tle" for r in res), "error": sum(r["status"] == "error" for r in res)}
+            entry["parts"].append(part)
+            if part["passed"] < part["total"]:
+                entry["ok"] = False
+                if out["first_fail"] is None:
+                    i = next(i for i, r in enumerate(res) if r["status"] != "pass")
+                    out["first_fail"] = (lvl, label, i, tests[i], res[i])
+        chain_ok = chain_ok and entry["ok"]
+        if chain_ok:
+            out["consecutive"] = lvl
+        out["levels"].append(entry)
+        if on_level:
+            on_level(entry)
+    return out
+
+
+def format_level(entry):
+    bits = []
+    for p in entry["parts"]:
+        extra = [f"{p[k]} {k}" for k in ("tle", "error") if p[k]]
+        bits.append(f"{p['label']} {p['passed']}/{p['total']}" + (f" ({', '.join(extra)})" if extra else ""))
+    return f"level {entry['level']}: " + "   ".join(bits)
 
 
 # --------------------------------------------------------------------------
 # progress
 # --------------------------------------------------------------------------
-def _load_progress():
+def load_progress():
     if PROGRESS.exists():
         return json.loads(PROGRESS.read_text())
     return {"version": 2, "problems": {}}
@@ -223,44 +299,92 @@ def _record(data, meta):
     })
 
 
+def problem_record(meta):
+    return load_progress()["problems"].get(meta["id"])
+
+
 def current_level(meta):
     """First level not yet passed. Levels given as already-working code (extend/callback) count as passed."""
-    rec = _load_progress()["problems"].get(meta["id"])
+    rec = problem_record(meta)
     passed = max(rec["levels_passed"] if rec else 0, meta.get("prefilled_levels", 0))
     return min(passed + 1, meta["levels"]), passed
+
+
+def record_run(meta, consecutive):
+    """Log one full run. Returns the updated record."""
+    data = load_progress()
+    rec = _record(data, meta)
+    rec["attempts"] += 1
+    now = int(time.time())
+    rec["last_ts"] = now
+    if consecutive > rec["levels_passed"]:
+        for lvl in range(rec["levels_passed"] + 1, consecutive + 1):
+            rec["level_pass_ts"].setdefault(str(lvl), now)
+        rec["levels_passed"] = consecutive
+        if consecutive == meta["levels"] and rec["secs_to_full_pass"] is None:
+            rec["secs_to_full_pass"] = now - rec["first_run_ts"]
+    _save_progress(data)
+    return rec
+
+
+def mark_bad(meta, reason):
+    data = load_progress()
+    rec = _record(data, meta)
+    rec["bad"], rec["bad_reason"] = True, reason
+    _save_progress(data)
 
 
 # --------------------------------------------------------------------------
 # reporting
 # --------------------------------------------------------------------------
-def _short(x):
+def short(x, limit=SHOW_LIMIT):
     s = json.dumps(x)
-    return s if len(s) <= SHOW_LIMIT else s[:SHOW_LIMIT] + f"... ({len(s)} chars)"
+    return s if len(s) <= limit else s[:limit] + f"... ({len(s)} chars)"
 
 
-def _show_failure(meta, level, label, idx, test, r):
-    print(f"\nfirst failure: level {level} {label} #{idx + 1} [{r['status']}]")
+def format_failure(meta, level, label, idx, test, r):
+    lines = [f"first failure: level {level} {label} #{idx + 1} [{r['status']}]"]
     if r["error"]:
-        print(f"  detail:   {r['error']}")
+        lines.append(f"  detail:   {r['error']}")
     if meta.get("mode") == "class" and r["status"] == "fail" and isinstance(r["got"], list):
         ops, exp, got = test["input"], test["expected"], r["got"]
-        bad = next((i for i in range(min(len(exp), len(got))) if not equal(got[i], exp[i], meta.get("compare", "exact"))),
-                   min(len(exp), len(got)))
+        bad = first_op_mismatch(meta, got, exp)
         lo = max(0, bad - 5)
-        print(f"  ops {lo}..{bad} (of {len(ops)}):")
+        lines.append(f"  ops {lo}..{bad} (of {len(ops)}):")
         for i in range(lo, min(bad + 1, len(ops))):
             mark = ">>" if i == bad else "  "
-            print(f"   {mark} {i}: {_short(ops[i])} -> {_short(got[i]) if i < len(got) else '<missing>'}")
+            lines.append(f"   {mark} {i}: {short(ops[i])} -> {short(got[i]) if i < len(got) else '<missing>'}")
         if bad < len(exp):
-            print(f"  expected at op {bad}: {_short(exp[bad])}")
+            lines.append(f"  expected at op {bad}: {short(exp[bad])}")
         else:
-            print(f"  output length {len(got)} != expected {len(exp)}")
-        return
-    print(f"  input:    {_short(test['input'])}")
-    if r["status"] in ("fail", "tle") and r["got"] is not None:
-        print(f"  got:      {_short(r['got'])}")
-    if r["status"] == "fail":
-        print(f"  expected: {_short(test['expected'])}")
+            lines.append(f"  output length {len(got)} != expected {len(exp)}")
+    else:
+        lines.append(f"  input:    {short(test['input'])}")
+        if r["status"] in ("fail", "tle") and r["got"] is not None:
+            lines.append(f"  got:      {short(r['got'])}")
+        if r["status"] == "fail":
+            lines.append(f"  expected: {short(test['expected'])}")
+    if r.get("stdout"):
+        lines.append("  your prints:")
+        lines += ["    " + ln for ln in r["stdout"].rstrip().splitlines()[:20]]
+    return "\n".join(lines)
+
+
+def after_run_messages(meta, rec, consecutive, target, problem_path):
+    if rec["levels_passed"] == meta["levels"]:
+        msgs = ["Problem complete."]
+        if (Path(problem_path) / "followups.md").exists():
+            msgs.append("Design follow-ups: see followups.md; write your answers in answers.md (reviewed with your code).")
+        rel = Path(problem_path).resolve().relative_to(ROOT).as_posix()
+        msgs.append(f"Commit your work so it can be reviewed and reused:\n  git add {rel} progress.json && "
+                    f"git commit -m 'solve {meta['id']}' && git push")
+        return msgs
+    msgs = []
+    if consecutive == target and target < meta["levels"]:
+        msgs.append(f"Level {target + 1} unlocked: open level{target + 1}.md")
+    msgs.append(f"logged: attempt {rec['attempts']}, levels passed {rec['levels_passed']}/{meta['levels']}. "
+                f"Commit and push progress.json (and your solution.py).")
+    return msgs
 
 
 def main():
@@ -277,13 +401,10 @@ def main():
     args = ap.parse_args()
 
     pdir = Path(args.problem_dir).resolve()
-    meta = json.loads((pdir / "meta.json").read_text())
+    meta = load_meta(pdir)
 
     if args.bad:
-        data = _load_progress()
-        rec = _record(data, meta)
-        rec["bad"], rec["bad_reason"] = True, args.bad
-        _save_progress(data)
+        mark_bad(meta, args.bad)
         print(f"Marked {meta['id']} as bad. Commit and push progress.json.")
         return
 
@@ -297,67 +418,18 @@ def main():
           f"testing levels 1..{target} of {meta['levels']}")
     if (pdir / "THEORY.md").exists() and passed_before <= meta.get("prefilled_levels", 0):
         print("  (this problem has a THEORY.md: read it before starting)")
-    sol = pdir / "solution.py"
-    first_fail = None
-    consecutive = 0          # highest L such that levels 1..L all pass
-    chain_ok = True
-    for lvl in range(1, target + 1):
-        suite = load_level(pdir, lvl)
-        parts = [("visible", suite["visible"])] + ([] if args.visible else [("hidden", suite["hidden"])])
-        line = []
-        level_ok = True
-        for label, tests in parts:
-            res = run_tests(pdir, sol, meta, tests)
-            ok = sum(r["status"] == "pass" for r in res)
-            extra = [f"{sum(r['status'] == s for r in res)} {s}" for s in ("tle", "error")
-                     if any(r["status"] == s for r in res)]
-            line.append(f"{label} {ok}/{len(tests)}" + (f" ({', '.join(extra)})" if extra else ""))
-            if ok < len(tests):
-                level_ok = False
-                if first_fail is None:
-                    i = next(i for i, r in enumerate(res) if r["status"] != "pass")
-                    first_fail = (lvl, label, i, tests[i], res[i])
-        chain_ok = chain_ok and level_ok
-        if chain_ok:
-            consecutive = lvl
-        print(f"  level {lvl}: " + "   ".join(line))
 
-    if first_fail:
-        _show_failure(meta, *first_fail)
-
+    result = evaluate(pdir, meta, target, args.visible, on_level=lambda e: print("  " + format_level(e)))
+    if result["first_fail"]:
+        print("\n" + format_failure(meta, *result["first_fail"]))
     if args.visible:
         return
-
-    if consecutive == target:
+    if result["consecutive"] == target:
         print(f"\nLevels 1..{target} pass.")
     if args.no_record:
         return
-
-    data = _load_progress()
-    rec = _record(data, meta)
-    rec["attempts"] += 1
-    now = int(time.time())
-    rec["last_ts"] = now
-    if consecutive > rec["levels_passed"]:
-        for lvl in range(rec["levels_passed"] + 1, consecutive + 1):
-            rec["level_pass_ts"].setdefault(str(lvl), now)
-        rec["levels_passed"] = consecutive
-        if consecutive == meta["levels"] and rec["secs_to_full_pass"] is None:
-            rec["secs_to_full_pass"] = now - rec["first_run_ts"]
-    _save_progress(data)
-
-    rel = Path(args.problem_dir).as_posix().rstrip("/")
-    if rec["levels_passed"] == meta["levels"]:
-        print("Problem complete.")
-        if (pdir / "followups.md").exists():
-            print("Design follow-ups: see followups.md; write your answers in answers.md (reviewed with your code).")
-        print(f"Commit your work so it can be reviewed and reused:\n  git add {rel} progress.json && "
-              f"git commit -m 'solve {meta['id']}' && git push")
-    else:
-        if consecutive == target and target < meta["levels"]:
-            print(f"Level {target + 1} unlocked: open level{target + 1}.md")
-        print(f"logged: attempt {rec['attempts']}, levels passed {rec['levels_passed']}/{meta['levels']}. "
-              f"Commit and push progress.json (and your solution.py).")
+    rec = record_run(meta, result["consecutive"])
+    print("\n".join(after_run_messages(meta, rec, result["consecutive"], target, pdir)))
 
 
 if __name__ == "__main__":

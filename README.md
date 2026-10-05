@@ -2,7 +2,35 @@
 
 Systems-flavoured, multi-level coding problems (billing engines, KV stores, buffer pools, batching schedulers, log processors...) generated on a schedule: Mon/Wed/Sat, around 1pm Pacific. Each problem has 3-5 levels that extend the same single-file solution, like a progressive interview round. Theme, format and difficulty come from your history in `progress.json`; every problem is written from scratch.
 
-## Solving a problem
+## Terminal UI (recommended)
+
+```
+pip install -r requirements.txt     # once: installs textual
+python practice.py
+```
+
+Everything except editing happens here; `solution.py` opens in VS Code, where this repo's `.vscode/settings.json` turns off completions, snippets, parameter hints and Copilot (syntax highlighting and error squiggles stay). Open the repo folder in VS Code for those settings to apply; `e` does that for you. If the `code` command isn't on your PATH, run "Shell Command: Install 'code' command in PATH" from VS Code's command palette.
+
+Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. `enter` open · `g` git pull · `p` commit + push your work · `q` quit.
+
+Problem screen:
+
+| key | action |
+|---|---|
+| `e` | open `solution.py` in VS Code |
+| `t` | run tests for your current level (plus all earlier levels), logged to progress.json; new level tabs appear when you unlock them |
+| `v` | run only the visible examples (not logged) |
+| `c` | custom input tab: edit a JSON input, `ctrl+r` runs it against your solution and, if the input satisfies your current level's constraints, against the reference to show the expected output. Your `print()` output is shown too. `n` loads the examples |
+| `a` | open `answers.md` (pre-filled with the follow-up questions) in VS Code |
+| `p` | commit + push your solution, answers and progress |
+| `b` | mark the problem as broken |
+| `[` / `]` | previous / next tab; `esc` leaves the input box, then goes back |
+
+Tabs: unlocked levels, Theory (when present), Run, Custom input, Follow-ups (with your answers), Review (once written).
+
+## Solving from the command line
+
+The TUI is a front end for `runner.py`; the CLI still works on its own:
 
 ```
 git pull

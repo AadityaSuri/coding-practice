@@ -1,0 +1,31 @@
+{
+  // Interview-style editing: no completions, suggestions, snippets or AI help in this repo.
+  // Syntax highlighting, error squiggles and formatting still work.
+  "editor.quickSuggestions": { "other": "off", "comments": "off", "strings": "off" },
+  "editor.suggestOnTriggerCharacters": false,
+  "editor.wordBasedSuggestions": "off",
+  "editor.snippetSuggestions": "none",
+  "editor.acceptSuggestionOnEnter": "off",
+  "editor.acceptSuggestionOnCommitCharacter": false,
+  "editor.tabCompletion": "off",
+  "editor.parameterHints.enabled": false,
+  "editor.inlineSuggest.enabled": false,
+  "editor.inlayHints.enabled": "off",
+  "editor.codeLens": false,
+  "editor.lightbulb.enabled": "off",
+  "editor.suggest.showWords": false,
+  "editor.suggest.showSnippets": false,
+  "python.analysis.autoImportCompletions": false,
+  "python.analysis.completeFunctionParens": false,
+  "python.analysis.inlayHints.functionReturnTypes": false,
+  "python.analysis.inlayHints.variableTypes": false,
+  "python.analysis.inlayHints.callArgumentNames": "off",
+  "github.copilot.enable": { "*": false },
+  "github.copilot.editor.enableAutoCompletions": false,
+  "github.copilot.nextEditSuggestions.enabled": false,
+  "chat.disableAIFeatures": true,
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.custom_input.json": true
+  }
+}
