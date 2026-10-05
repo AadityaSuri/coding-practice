@@ -23,6 +23,26 @@ If solving the problem requires a concept that a strong generalist engineer woul
 
 - Teach the concept, not the solution: what problem it solves in real systems, the core rules and invariants, a small worked example on different data from the problem, the common pitfalls, and the vocabulary used in the level files. About a 10-15 minute read.
 - Everything needed to solve the problem must be in `THEORY.md` plus the level files. Never require outside reading.
+- **Visuals.** Include at least two diagrams, placed next to the text they explain. `THEORY.md` is read in a terminal (the TUI's Theory tab), so diagrams are drawn in text, never images, Mermaid or HTML:
+  - Put each diagram in a fenced ` ```text ` block, so it renders in monospace with alignment intact. Keep it within 90 columns.
+  - Use Unicode box-drawing characters (`┌─┐│└┘├┤┬┴┼`, arrows `→ ← ↑ ↓`, `▲ ▼`, blocks `█ ░`) and plain ASCII. No emoji or other double-width characters, which break alignment.
+  - Follow each diagram with a one-line caption in italics that says what to notice.
+  - Good subjects: memory/data layouts (blocks, pages, buffers with pointers into them), structure diagrams (trees, graphs, linked lists, indexes), state machines (states as boxes, transitions as labelled arrows), timelines (events on a time axis, windows, intervals), and before → after snapshots of a data structure.
+  - In the worked example, show the state visually after each meaningful step (a small diagram or a table of the data structure), so the reader can trace it without holding everything in their head.
+  - Markdown tables are fine for state that is naturally tabular (ref counts per block, versions per key).
+
+  - Check alignment before committing: in every diagram, box edges and arrows that should line up must sit in the same column on every line. Re-read each diagram line by line and count columns where it matters; a broken corner makes a diagram harder to read than none.
+
+  Example of the expected style:
+
+  ```text
+   seq A  table [0, 1] ──┐       physical blocks
+   seq B  table [0, 1] ──┤      ┌──────┬──────┬──────┬──────┐
+                         └────► │  b0  │  b1  │  b2  │  b3  │
+                                │ ref 2│ ref 2│ free │ free │
+                                └──────┴──────┴──────┴──────┘
+  ```
+  *B was forked from A: both tables point at the same physical blocks, so b0 and b1 have ref count 2.*
 - Don't write `THEORY.md` for things a working engineer knows (hash maps, heaps, BFS, LRU, binary search, sliding windows).
 
 ## Formats (`meta.format`, from the spec)

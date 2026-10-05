@@ -55,6 +55,34 @@ def ok(msg):
     print(f"ok    {msg}")
 
 
+def check_theory_diagrams(text):
+    """THEORY.md needs >= 2 text diagrams that fit a terminal and keep their alignment."""
+    import unicodedata
+    blocks, cur, inside = [], [], False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not inside and stripped.startswith("```text"):
+            inside, cur = True, []
+        elif inside and stripped.startswith("```"):
+            inside = False
+            blocks.append(cur)
+        elif inside:
+            cur.append(line)
+    if len(blocks) < 2:
+        fail(f"THEORY.md needs at least 2 ```text diagrams, found {len(blocks)}")
+        return
+    for i, block in enumerate(blocks, 1):
+        for line in block:
+            wide = [ch for ch in line if unicodedata.east_asian_width(ch) in ("W", "F")]
+            if wide:
+                fail(f"THEORY.md diagram {i} uses double-width characters {wide[:3]} that break alignment")
+                return
+            if len(line) > 90:
+                fail(f"THEORY.md diagram {i} has a line of {len(line)} columns (max 90)")
+                return
+    ok(f"THEORY.md has {len(blocks)} diagrams")
+
+
 def check_layout(pdir):
     if not (pdir / "meta.json").is_file():
         fail("missing meta.json")
@@ -127,6 +155,8 @@ def check_layout(pdir):
             fail(f"{rel} has {n} non-blank lines (max {MAX_LINES}); the whole solution must fit comfortably in one file")
         elif n > WARN_LINES:
             warn(f"{rel} has {n} non-blank lines; consider trimming scope")
+    if meta["theory"]:
+        check_theory_diagrams((pdir / "THEORY.md").read_text())
     fu = (pdir / "followups.md").read_text()
     nq = sum(1 for line in fu.splitlines() if line.strip()[:2] in {f"{k}." for k in range(1, 10)})
     if not 2 <= nq <= 4:
