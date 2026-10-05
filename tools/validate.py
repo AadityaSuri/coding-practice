@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import runner  # noqa: E402
-from pick_next import THEMES  # noqa: E402
+from pick_next import EXTRA_TAGS, SKILLS, THEMES  # noqa: E402
 
 CROSS_CHECK_TOTAL = 3000
 CROSS_CHECK_SECONDS = 120
@@ -61,6 +61,12 @@ def check_layout(pdir):
         fail(f"meta id '{meta['id']}' != folder '{pdir.name}'")
     if meta["theme"] not in THEMES:
         fail(f"theme '{meta['theme']}' not in pick_next.THEMES")
+    if not meta["skills"] or not all(isinstance(s, str) and s == s.strip().lower() and " " not in s
+                                     for s in meta["skills"]):
+        fail("skills must be non-empty lowercase kebab-case tags")
+    unknown = [s for s in meta["skills"] if s not in SKILLS and s not in EXTRA_TAGS]
+    if unknown:
+        warn(f"skills not in pick_next.SKILLS (fine for new techniques; won't be rotated): {unknown}")
     if meta["tier"] not in range(1, 6):
         fail("tier must be 1-5")
     if meta["levels"] not in range(2, 6):

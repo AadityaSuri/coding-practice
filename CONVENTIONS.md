@@ -6,23 +6,27 @@ The scheduled run reads this file and follows it exactly. Edit it to change how 
 
 Practical, systems-flavoured coding problems in the style of progressive interview rounds (Stripe, OpenAI, Anthropic, Databricks, Baseten): you build a small piece of a real system — a billing engine, a KV store, a log aggregator, a scheduler — and each **level** adds requirements to the same code. They are not LeetCode puzzles:
 
-- The difficulty comes from modelling state correctly, handling edge cases in a precise spec, and choosing the right everyday data structure (hash maps, heaps, sorted lists + bisect, deques, intervals, tries, graphs, prefix sums). Never an obscure algorithm.
+- The difficulty comes from modelling state correctly, handling edge cases in a precise spec, and choosing the right data structure or algorithm. Conventional DS&A is welcome and expected — heaps, trees, tries, graphs (BFS/DFS, shortest paths, topological sort), union-find, binary search, intervals, prefix sums, DP — but always **inside the system**: the graph is a service dependency map or a city road network, the heap is a job queue or an order book, the binary search is over a version history or a time-ordered log. It should feel like low-level-design coding, never like a bare algorithm exercise with a story pasted on. No obscure contest algorithms.
+- `SKILLS` in `pick_next.py` is a starting toolbox, not a boundary. Any technique a real system would use is fair game: probabilistic structures, specialised trees, scheduling policies, consistency protocols, compression schemes, and so on. When the spec says `core_skill: "open"`, choose the technique yourself, ideally one not used recently, and tag it in `skills` (new tags are fine).
+- The spec's `core_skill` is what the problem's harder levels should lean on. Earlier levels are usually parsing and bookkeeping; the level where the core skill becomes necessary should make the naive approach visibly too slow or too messy.
 - Most problems take **raw text** (log lines, CSV rows, command strings, headers) that has to be parsed.
 - The scenario must be concrete and plausible. Names, fields and units read like a real system.
-- Original wording and scenario. Don't copy statements from LeetCode, HackerRank or leaked interview questions; the underlying idea may be familiar.
+- **Every problem is new.** IDEAS.md seeds and researched interview questions are inspiration for themes and mechanisms only. Never hand over a found question verbatim or a lightly reworded copy: invent a different scenario, combine mechanisms, change what the levels add, and write your own statement, numbers and examples. A reader who knows the source question should see a different problem.
 
 ## Scheduled run procedure
 
 1. Sync: `git pull --rebase origin main`.
-2. Spec: `python pick_next.py --explain`. Use its `theme`, `tier` and `variant_of` exactly as printed.
-3. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different core mechanism from all of them. Prefer core skills not in `avoid_skills`. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
-4. Create `problems/YYYY-MM-DD_<theme>-NN/` (date in America/Vancouver, NN = 01, 02, ... for that day). The folder name is the `id`.
-5. Write the files described below.
-6. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
-7. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing, and end with a failure summary containing the validator output.
-8. Commit only `problems/<id>/` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
-9. Never modify `progress.json`, the tooling, or existing problems.
-10. Final reply (it becomes the notification): title, theme, tier, number of levels, folder, one-sentence scenario, validation result. No hints.
+2. Spec: `python pick_next.py --explain`. Use its `theme`, `tier`, `core_skill` and `variant_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
+3. Research (best effort, about 5 minutes; skip if web search is unavailable): run 2-4 web searches for practical, low-level-design, machine-coding or multi-level ("progressive") interview questions, OA write-ups or engineering blog posts related to the theme or core skill. Rotate sources: big tech, AI labs, fintech, infra and observability companies, trading firms, startups, interview prep sites, real system internals (Redis, Kafka, Postgres, Linux schedulers, CDN, payments). Prefer companies and topics not already cited in `IDEAS.md`. Append 3-6 new seeds to `IDEAS.md` in its format, skipping duplicates.
+4. Design: pick or combine seeds that fit the spec (or invent a scenario), then make it your own as described above. Mark any seed you drew on with `(used: <id>)`.
+5. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different mechanism from all of them. Avoid `avoid_skills` other than the core skill. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
+6. Create `problems/YYYY-MM-DD_<theme>-NN/` (date in America/Vancouver, NN = 01, 02, ... for that day). The folder name is the `id`.
+7. Write the files described below.
+8. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
+9. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing (except new IDEAS.md seeds), and end with a failure summary containing the validator output.
+10. Commit `problems/<id>/` and `IDEAS.md` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
+11. Never modify `progress.json`, the tooling, or existing problems.
+12. Final reply (it becomes the notification): title, theme, tier, core skill, number of levels, folder, one-sentence scenario, validation result. No hints about the solution.
 
 ## Tiers
 

@@ -9,7 +9,7 @@
   "time_limit_s": 3,
   "compare": "exact",
   "summary": "Compute monthly bills from subscriptions, unordered mid-month plan changes with per-segment proration, graduated usage tiers, and a deduplicated, partly malformed usage feed.",
-  "skills": ["parsing", "hashing", "event-ordering", "tiered-pricing"],
+  "skills": ["parsing", "hash-maps", "sorting", "simulation"],
   "created": "2026-10-05",
   "variant_of": null
 }

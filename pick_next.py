@@ -20,6 +20,12 @@ Difficulty (a global tier, 1-5, starts at 1):
   Only problems you've run count. A problem counts once it's fully passed or
   RESOLVE_DAYS old; unrun problems and problems marked bad are ignored.
 
+Core skill: a data structure / algorithm (SKILLS) the problem should lean on,
+  restricted to skills allowed at the tier, weighted toward skills not used in
+  the last SKILL_LOOKBACK problems and skills you score poorly on. SKILLS is a
+  starting toolbox, not a limit: OPEN_SKILL_SHARE of picks are "open", and the
+  generator picks any technique that fits, listed or not.
+
 Theme:
   1. Variant: a resolved problem scoring < VARIANT_BELOW, older than VARIANT_AFTER_DAYS,
      comes back as a new problem in the same theme, exercising the same core skill.
@@ -57,7 +63,82 @@ THEMES = {
     "distributed-lite": "consistent hashing, replication and quorums, vector/Lamport clocks, leader election, sharding, gossip",
     "black-box-queries": "oracle APIs with a query budget: bisecting versions, probing ranges, counting with limited queries",
     "text-protocols": "tokenizers, config/INI/JSON-lite parsing, HTTP header normalization, CSV with quoting, templating",
+    "rules-engines": "rules as data: nested AND/OR/NOT conditions, policy evaluation, feature flags, permission checks",
+    "encoding": "codecs and formats: RLE, varints, bit packing, delta encoding, framing, checksums, diffing",
+    "games-engines": "game/simulation engines: board state, move validation, win detection, turn systems, replays",
+    "geo-routing": "maps and logistics: grid/city graphs, routing, nearest facility, delivery batching, fleet dispatch",
+    "marketplace": "matching and ranking: order books, ride/driver matching, auctions, leaderboards, voting",
 }
+
+# Core data structures / algorithms to rotate through, with the minimum tier at which each may be featured.
+# Every problem is still a thematic, LLD-style system; the core skill is what its hardest level leans on.
+SKILLS = {
+    "hash-maps": 1,
+    "sorting": 1,
+    "stacks": 1,
+    "state-machines": 1,
+    "simulation": 1,
+    "heaps": 1,
+    "binary-search": 1,
+    "intervals": 1,
+    "sliding-window": 1,
+    "linked-lists": 2,
+    "trees": 2,
+    "tries": 2,
+    "graphs-bfs-dfs": 2,
+    "topological-sort": 2,
+    "union-find": 2,
+    "expression-parsing": 2,
+    "prefix-sums": 2,
+    "bit-manipulation": 2,
+    "shortest-paths": 3,
+    "sorted-containers": 3,
+    "dp": 3,
+    "fenwick-tree": 4,
+    "segment-tree": 4,
+    "probabilistic": 4,
+    # broader systems / algorithmic toolbox
+    "deques": 1,
+    "ring-buffers": 1,
+    "two-pointers": 1,
+    "greedy": 1,
+    "iterators-generators": 1,
+    "recursion": 1,
+    "event-queue": 2,
+    "k-way-merge": 2,
+    "two-heaps": 2,
+    "lazy-deletion": 2,
+    "monotonic-stack-queue": 2,
+    "string-matching": 2,
+    "glob-regex-matching": 2,
+    "grid-traversal": 2,
+    "cycle-detection": 2,
+    "lru-lfu-structures": 2,
+    "bitsets": 2,
+    "backtracking": 3,
+    "sweep-line": 3,
+    "quickselect": 3,
+    "rolling-hash": 3,
+    "consistent-hashing": 3,
+    "mvcc-versioning": 3,
+    "write-ahead-log": 3,
+    "external-sort-merge": 3,
+    "diff-lcs": 3,
+    "minimum-spanning-tree": 3,
+    "interval-trees": 4,
+    "skip-lists": 4,
+    "merkle-trees": 4,
+    "vector-clocks": 4,
+    "crdts": 4,
+    "lsm-compaction": 4,
+    "bipartite-matching": 5,
+    "max-flow": 5,
+}
+EXTRA_TAGS = {"parsing"}
+SKILL_LOOKBACK = 12
+# Share of picks where the generator chooses the core technique itself; it may use
+# anything that fits the system, including techniques not listed in SKILLS.
+OPEN_SKILL_SHARE = 0.15
 
 GAP_RANGE = (3, 5)
 GAP_SEED = 20261005
@@ -186,8 +267,32 @@ def pick(rng, explain=False):
         spec = {"theme": theme, "tier": t, "variant_of": None, "reason": why}
 
     spec["theme_brief"] = THEMES[spec["theme"]]
-    spec["avoid_skills"] = avoid_skills
+    spec["core_skill"], skill_lines = pick_skill(rng, records, metas, ordered, spec["tier"], now)
+    if explain:
+        out_lines += skill_lines
+    spec["avoid_skills"] = [s for s in avoid_skills if s != spec["core_skill"]]
     return spec, "\n".join(out_lines)
+
+
+def pick_skill(rng, records, metas, ordered, tier, now):
+    """Favour skills not used recently and skills you score poorly on."""
+    recent = [metas[i] for i in ordered[-SKILL_LOOKBACK:]]
+    by_id = {r["id"]: r for r in records}
+    lines = []
+    weights = {}
+    for skill, min_tier in SKILLS.items():
+        if min_tier > tier:
+            continue
+        uses = sum(skill in m.get("skills", []) for m in recent)
+        scores = [score(by_id[m["id"]]) for m in metas.values()
+                  if skill in m.get("skills", []) and m["id"] in by_id and resolved(by_id[m["id"]], now)]
+        mean = (sum(scores) + 1) / (len(scores) + 2)
+        weights[skill] = (1.0 / (1 + 2 * uses)) * (0.5 + 1.5 * (1 - mean))
+        lines.append(f"  skill {skill:20s} recent_uses={uses} mean_score={mean:.2f} weight={weights[skill]:.2f}")
+    if rng.random() < OPEN_SKILL_SHARE:
+        return "open", lines + ["  core skill: open (generator's choice)"]
+    skill = rng.choices(list(weights), weights=list(weights.values()))[0]
+    return skill, lines
 
 
 def main():
