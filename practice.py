@@ -726,7 +726,7 @@ class ReplInput(Input):
 
 
 class StatusBar(Static):
-    """Problem status: clickable bits keep their own colours (no link styling)."""
+    """Static whose clickable bits keep their own colours (no link styling): status bar, Tests tab."""
     auto_links = False
 
 
@@ -1184,6 +1184,8 @@ class ProblemScreen(Screen):
         self.asked_rating = False
         self.sel_level = None      # level tab last viewed; T, z and u act on it
         self.visible_status = {}   # level -> [status of each visible example] from the last run
+        self.example_results = {}  # (level, i) -> result of running that example alone (Tests tab ▶)
+        self.examples_running = set()
         self.pane_layout = load_layout(self.app.size.width)
         self.logs = {"run": [], "perf": [], "custom": [], "repl": []}   # replayed when panes are rebuilt
         self.active = {}           # pane (leaf) id -> its active tab
@@ -1274,7 +1276,7 @@ class ProblemScreen(Screen):
         if pid == "theory":
             return TabPane("Theory", VerticalScroll(Markdown(self.read("THEORY.md"))), id="theory")
         if pid == "tests":
-            return TabPane("Tests", VerticalScroll(Static(id="tests-view")), id="tests")
+            return TabPane("Tests", VerticalScroll(StatusBar(id="tests-view")), id="tests")
         if pid == "interviewer":
             return TabPane("Interviewer", VerticalScroll(Markdown(id="clarify-md")), id="interviewer")
         if pid == "run":
@@ -2066,8 +2068,8 @@ class ProblemScreen(Screen):
     def refresh_tests(self):
         from rich.console import Group
         parts = [Text.from_markup(f"[{DIM}]The visible test cases are the examples in each level's statement. "
-                                  f"v runs them (not logged); in the Custom tab, n loads them so you can edit "
-                                  f"and run them.[/]\n")]
+                                  f"Click [/][b {OK}]▶ run[/][{DIM}] to run one (not logged), or v for all of them; "
+                                  f"in the Custom tab, n loads them so you can edit and run them.[/]\n")]
         icon = {"pass": f"[{OK}]✓ pass[/]", "fail": f"[{BAD}]✗ fail[/]", "error": f"[{BAD}]✗ error[/]",
                 "tle": f"[{BAD}]✗ too slow[/]", "mle": f"[{BAD}]✗ memory[/]"}
         for lv in range(1, self.unlocked() + 1):
@@ -2075,17 +2077,91 @@ class ProblemScreen(Screen):
                 cases = runner.load_level(self.pdir, lv)["visible"]
             except (OSError, ValueError):
                 continue
-            parts.append(Text.from_markup(f"[b {C1}]Level {lv}[/]  [{DIM}]{len(cases)} visible case(s)[/]"))
+            parts.append(Text.from_markup(f"[b {C1}]Level {lv}[/]  [{DIM}]{len(cases)} visible case(s)[/]   "
+                                          f"[@click=screen.run_example({lv},-1)][b {OK}]▶ run all[/][/]"))
             statuses = self.visible_status.get(lv, [])
             for i, case in enumerate(cases):
-                st = icon.get(statuses[i], "") if i < len(statuses) else f"[{DIM}]not run yet[/]"
-                parts.append(Text.from_markup(f"\n  [b]Example {i + 1}[/]   {st}"))
+                key = (lv, i)
+                if key in self.examples_running:
+                    st = f"[{WARN}]… running[/]"
+                else:
+                    st = (icon.get(statuses[i], "") if i < len(statuses) and statuses[i] else f"[{DIM}]not run yet[/]")
+                parts.append(Text.from_markup(f"\n  [@click=screen.run_example({lv},{i})][b {OK}]▶ run[/][/]  "
+                                              f"[b]Example {i + 1}[/]   {st}"))
                 parts.append(Text.from_markup(f"  [{DIM}]input[/]"))
                 parts.append(code_view(format_args(case["input"]), "json"))
                 parts.append(Text.from_markup(f"  [{DIM}]expected[/]"))
                 parts.append(code_view(pretty(case["expected"]), "json"))
+                res = self.example_results.get(key)
+                if res and key not in self.examples_running:
+                    parts += self.example_result_parts(case, res)
             parts.append(Text(""))
         self.query_one("#tests-view", Static).update(Group(*parts))
+
+    def example_result_parts(self, case, r):
+        """What a single-example run produced, shown under that example."""
+        out = []
+        t = r.get("elapsed")
+        timing = f"  [{DIM}]{t * 1000:.1f} ms[/]" if t is not None else ""
+        if r["status"] == "pass":
+            out.append(Text.from_markup(f"  [{OK}]✓ your output matches[/]{timing}"))
+        elif r["status"] == "fail":
+            class_mode = self.meta.get("mode") == "class"
+            out.append(Text.from_markup(f"  [{BAD}]✗ your output differs[/]{timing}"))
+            out.append(diff_table(r["got"], case["expected"], self.meta, ops=case["input"] if class_mode else None))
+        else:
+            out.append(Text.from_markup(f"  [{BAD}]✗ {escape(r['status'])}:[/] {escape(r.get('error') or '')}"))
+            out += [Text.from_markup(x) for x in trace_lines(r.get("trace") or [])]
+        if r.get("stdout"):
+            printed = r["stdout"].rstrip().splitlines()
+            out.append(Text.from_markup(f"  [{C2}]your prints[/]"))
+            out += [Text("    " + ln) for ln in printed[:40]]
+            if len(printed) > 40:
+                out.append(Text.from_markup(f"    [{DIM}]... {len(printed) - 40} more lines[/]"))
+        return out
+
+    def action_run_example(self, lv, i):
+        """Run one visible example (i >= 0) or all of a level's examples (i = -1), shown in the Tests tab."""
+        if self.busy:
+            self.notify("A run is already in progress.")
+            return
+        lv, i = int(lv), int(i)
+        try:
+            cases = runner.load_level(self.pdir, lv)["visible"]
+        except (OSError, ValueError):
+            return
+        idxs = list(range(len(cases))) if i < 0 else [i]
+        self.busy = True
+        self.examples_running = {(lv, k) for k in idxs}
+        self.refresh_tests()
+        self.example_worker(lv, idxs, cases)
+
+    @work(thread=True, exclusive=True, group="tests")
+    def example_worker(self, lv, idxs, cases):
+        trace = None
+        try:
+            for k in idxs:
+                r = runner.run_tests(self.pdir, self.pdir / "solution.py", self.meta, [cases[k]])[0]
+                self.example_results[(lv, k)] = r
+                st = self.visible_status.setdefault(lv, [])
+                st += [None] * (len(cases) - len(st))
+                st[k] = r["status"]
+                trace = trace or r.get("trace")
+
+                def done(k=k):
+                    self.examples_running.discard((lv, k))
+                    self.refresh_tests()
+                self.app.call_from_thread(done)
+        except Exception as e:  # noqa: BLE001
+            self.app.call_from_thread(self.notify, f"run failed: {e!r}", severity="error")
+        finally:
+            def finish():
+                self.examples_running = set()
+                self.busy = False
+                self.refresh_tests()
+                if trace:
+                    self.set_error(trace)
+            self.app.call_from_thread(finish)
 
     def action_notes(self):
         err = open_in_editor(ensure_notes(self.pdir))
@@ -2315,6 +2391,7 @@ class ProblemScreen(Screen):
             for e in result["levels"]:
                 if "visible_status" in e:
                     self.visible_status[e["level"]] = e["visible_status"]
+                    self.example_results = {k: v for k, v in self.example_results.items() if k[0] != e["level"]}
             self.app.call_from_thread(self.refresh_tests)
             if result["first_fail"]:
                 write("")
