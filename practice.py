@@ -638,6 +638,13 @@ class DoctorModal(ModalScreen):
         self.app.call_from_thread(self.query_one("#doctor-title", Label).update, f"[b {C1}]Doctor[/]  {verdict}")
 
 
+class SnapBox(Horizontal):
+    """Snapshot list beside the code; stacked above it when the pane is narrow (e.g. in split view)."""
+
+    def on_resize(self, event):
+        self.set_class(event.size.width < 90, "-narrow")
+
+
 class Divider(Static):
     """Draggable vertical splitter between the two tab panes."""
     DEFAULT_CSS = """
@@ -1085,12 +1092,14 @@ class ProblemScreen(Screen):
         if pid == "notes":
             return TabPane("Notes", VerticalScroll(Markdown(id="notes-md")), id="notes")
         if pid == "solution":
-            return TabPane("Solution", VerticalScroll(Static(id="coverage-summary"), Static(id="solution-code")),
-                           id="solution")
+            return TabPane("Solution", VerticalScroll(Static(id="coverage-summary"),
+                                                      Static(id="solution-code", classes="code"),
+                                                      classes="codescroll"), id="solution")
         if pid == "snapshots":
-            return TabPane("Snapshots", Horizontal(OptionList(id="snap-list"),
-                                                   VerticalScroll(Static(id="snap-code"), id="snap-view")),
-                           id="snapshots")
+            return TabPane("Snapshots", SnapBox(OptionList(id="snap-list"),
+                                                   VerticalScroll(Static(id="snap-code", classes="code"),
+                                                                  id="snap-view", classes="codescroll"),
+                                                   id="snap-box"), id="snapshots")
         if pid == "history":
             return TabPane("History", VerticalScroll(DataTable(id="history-table", zebra_stripes=True,
                                                                cursor_type="row"), Static(id="timed-summary")),
@@ -1298,10 +1307,10 @@ class ProblemScreen(Screen):
     def reference_pane(self):
         parts = [Static(f"[{DIM}]Unlocked because you passed every level. This is the intended approach, "
                         "not the only correct one.[/]"),
-                 Static(code_view((self.pdir / "_ref" / "reference.py").read_text()))]
+                 Static(code_view((self.pdir / "_ref" / "reference.py").read_text()), classes="code")]
         if (self.pdir / "_ref" / "bugs.md").exists():
             parts.append(Markdown(self.read("_ref/bugs.md")))
-        return TabPane("Reference", VerticalScroll(*parts), id="reference")
+        return TabPane("Reference", VerticalScroll(*parts, classes="codescroll"), id="reference")
 
     def on_mount(self):
         self.sel_level = self.unlocked()
@@ -2322,8 +2331,12 @@ class PracticeApp(App):
     #custom-buttons { height: auto; }
     #custom-buttons Button { margin: 0 1 0 0; }
     #custom-log, #run-log { height: 1fr; border: round $primary; background: $background; }
-    #snap-list { width: 28; border: round $secondary; }
+    #snap-list { width: 26; border: round $secondary; }
     #snap-view { border: round $primary; }
+    #snap-box.-narrow { layout: vertical; }
+    #snap-box.-narrow #snap-list { width: 100%; height: auto; max-height: 7; }
+    .codescroll { overflow-x: auto; }
+    .code { width: auto; min-width: 100%; }
     #history-table { height: auto; max-height: 30; }
     #timed-summary { height: auto; padding: 1 0; }
     #modal { width: 90; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: thick $primary; }
