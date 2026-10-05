@@ -21,6 +21,6 @@ The runner tests your current level plus every earlier level (later changes can 
 
 ## Difficulty and selection
 
-Difficulty is a global tier from 1 to 5, starting at 1. After a randomized gap of 3-5 problems, it steps up if you passed at least 60% of levels over that stretch; two weak problems in a row step it down. About 1 in 10 problems is a stretch one tier up, and problems you struggled with come back as variants after a week. `python pick_next.py --explain` shows the current state; the policy is documented at the top of `pick_next.py`. Generation rules are in `CONVENTIONS.md`.
+Difficulty is a global tier from 1 to 5, starting at 1. After a randomized gap of 3-5 problems, it steps up if you passed at least 60% of levels over that stretch; two weak problems in a row step it down. For the first two months it is capped: at most tier 2 (easy-medium) until Nov 5, at most tier 3 (medium) until Dec 5. About 1 in 10 problems is a stretch one tier up (within the cap), and problems you struggled with come back as variants after a week. `python pick_next.py --explain` shows the current state; the policy is documented at the top of `pick_next.py`. Generation rules are in `CONVENTIONS.md`.
 
 `python tools/validate.py problems/<id>` re-runs the generator's checks: reference vs an independent brute-force implementation on thousands of small inputs per level, reference passes everything well inside the time limit, starter stub fails.

@@ -16,6 +16,8 @@ Difficulty (a global tier, 1-5, starts at 1):
     otherwise it waits and re-checks after every further problem.
   * Step down if your last two problems at the current tier both scored < DROP_BELOW.
   * STRETCH_SHARE of picks are one tier above the current one.
+  * TIER_CAPS keeps the first months easy-medium: at most tier 2 until 2026-11-05,
+    at most tier 3 until 2026-12-05 (ramping and stretches stop at the cap).
   Score of a problem = levels passed / levels total.
   Only problems you've run count. A problem counts once it's fully passed or
   RESOLVE_DAYS old; unrun problems and problems marked bad are ignored.
@@ -140,6 +142,10 @@ SKILL_LOOKBACK = 12
 # anything that fits the system, including techniques not listed in SKILLS.
 OPEN_SKILL_SHARE = 0.15
 
+# Early ceiling so the first months stay easy-medium: (first date the cap no longer applies, max tier).
+# Applied both when replaying history (by each problem's date) and to the next pick (by today's date).
+TIER_CAPS = [("2026-11-05", 2), ("2026-12-05", 3)]
+
 GAP_RANGE = (3, 5)
 GAP_SEED = 20261005
 RAMP_GATE = 0.6
@@ -188,6 +194,18 @@ def gaps():
         yield rng.randint(*GAP_RANGE)
 
 
+def tier_cap(date_str):
+    for until, cap in TIER_CAPS:
+        if date_str < until:
+            return cap
+    return MAX_TIER
+
+
+def today():
+    # dates in ids are America/Vancouver; UTC-8 is close enough for a cap boundary
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - 8 * 3600))
+
+
 def tier_state(records, now):
     """Replay resolved problems chronologically. Returns (tier, problems_since_step, gap, log)."""
     g = gaps()
@@ -195,6 +213,7 @@ def tier_state(records, now):
     for rec in sorted(records, key=lambda r: r["id"]):
         if not resolved(rec, now):
             continue
+        cap = tier_cap(rec["id"][:10])
         s = score(rec)
         if rec["tier"] >= tier:
             window.append(s)
@@ -205,7 +224,7 @@ def tier_state(records, now):
             log.append(f"{rec['id']}: down to tier {tier} (two low scores)")
             window, at_tier = [], []
             continue
-        if len(window) >= gap and tier < MAX_TIER and statistics.mean(window[-gap:]) >= RAMP_GATE:
+        if len(window) >= gap and tier < cap and statistics.mean(window[-gap:]) >= RAMP_GATE:
             tier += 1
             log.append(f"{rec['id']}: up to tier {tier} (mean {statistics.mean(window[-gap:]):.2f} over {gap})")
             gap, window, at_tier = next(g), [], []
@@ -266,6 +285,12 @@ def pick(rng, explain=False):
             t, why = tier + 1, why + "; stretch: one tier above current"
         spec = {"theme": theme, "tier": t, "variant_of": None, "reason": why}
 
+    cap = tier_cap(today())
+    if spec["tier"] > cap:
+        spec["tier"] = cap
+        spec["reason"] += f"; capped at tier {cap} until the early-months ceiling lifts"
+    if explain and cap < MAX_TIER:
+        out_lines.insert(1, f"  early-months ceiling: tier <= {cap} today ({TIER_CAPS})")
     spec["theme_brief"] = THEMES[spec["theme"]]
     spec["core_skill"], skill_lines = pick_skill(rng, records, metas, ordered, spec["tier"], now)
     if explain:
