@@ -6,10 +6,8 @@ def compute_bills(subscriptions: list[str], changes: list[str],
 
     user_cost = defaultdict(int)
 
-    a = int("help")
-
     for subscription in subscriptions:
-        user_id, _, cost = subscription.split(",")
+        user_id, _, cost = subsctription.split(",")
         user_cost[user_id] += int(cost)
 
     return user_cost
