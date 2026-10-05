@@ -41,10 +41,17 @@ Problem screen:
 | `d` | in Snapshots: toggle full code / diff against the previous level |
 | `b` | report a problem with the problem: describe it, and Claude Code (Opus 5.5) investigates in a sandbox copy. A validated fix to the spec/tests is applied (your solution and progress are untouched), "not a bug" comes with an explanation, and if it can't be fixed you can mark the problem bad instead. Logged in `REPAIRS.md` |
 | `D` | Doctor: checks git and GitHub access, auto-push, Claude Code login, VS Code, data files and the schedule, with a fix for anything broken (also on the home screen) |
-| `←` / `→` (or `[` / `]`) | previous / next tab, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
+| `\|` | split view on/off: two tab panes side by side, like LeetCode (on by default in windows 120+ columns wide) |
+| `m` | move the current tab to the other pane (the level tabs move together) |
+| `s` | switch between the two panes |
+| `shift+←` / `shift+→` | move the current tab left / right within its pane |
+| `<` / `>` | narrow / widen the left pane; or drag the divider between the panes with the mouse |
+| `←` / `→` (or `[` / `]`) | previous / next tab in the current pane, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
 The key bar at the bottom wraps onto extra lines when the window is narrow, so every key is always visible (and clickable).
+
+The pane layout (which tabs sit where, their order, the divider position, split on/off) is saved in `.tui_settings.json` and applies to every problem. By default the problem, tests and notes are on the left and Run, Perf, Custom, Solution, Snapshots and History on the right.
 
 Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 

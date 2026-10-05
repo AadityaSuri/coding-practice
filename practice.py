@@ -127,6 +127,20 @@ FONT = {  # 3-row block font for the banner
 }
 
 
+DEFAULT_RIGHT = ["run", "perf", "custom", "solution", "snapshots", "history"]
+
+
+def load_layout(width=120):
+    """Saved pane layout; split view defaults to on when the terminal is at least 120 columns wide."""
+    lay = load_settings().get("layout") or {}
+    return {"split": lay.get("split", width >= 120),
+            "left_pct": lay.get("left_pct", 55),
+            "left": list(lay.get("left", ["levels", "theory", "tests", "interviewer", "notes", "followups",
+                                          "hints", "reference", "review"])),
+            "right": list(lay.get("right", DEFAULT_RIGHT)),
+            "order": list(lay.get("order", []))}
+
+
 def _hex(c):
     c = c.lstrip("#")
     return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
@@ -490,7 +504,9 @@ def heatmap(counts, today, weeks=16):
 # --------------------------------------------------------------------------
 KEY_NAMES = {"escape": "esc", "ctrl+r": "^r", "ctrl+t": "^t", "question_mark": "?", "enter": "enter",
              "left": "←", "right": "→", "up": "↑", "down": "↓", "pageup": "PgUp", "pagedown": "PgDn",
-             "left_square_bracket": "[", "right_square_bracket": "]"}
+             "left_square_bracket": "[", "right_square_bracket": "]",
+             "vertical_line": "|", "less_than_sign": "<", "greater_than_sign": ">",
+             "shift+left": "shift+←", "shift+right": "shift+→"}
 
 
 def key_name(key):
@@ -567,7 +583,7 @@ class HelpModal(ModalScreen):
             if (b.key, label) in seen or not label:
                 continue
             seen.add((b.key, label))
-            log.write(f"  [b {C2}]{escape(key_name(b.key)):>6}[/]  {escape(label)}")
+            log.write(f"  [b {C2}]{escape(key_name(b.key)):>8}[/]  {escape(label)}")
 
 
 class LogModal(ModalScreen):
@@ -620,6 +636,41 @@ class DoctorModal(ModalScreen):
         verdict = (f"[b {BAD}]Something needs fixing (✗ above).[/]" if doctor.FAIL in worst else
                    f"[b {WARN}]Working, with warnings.[/]" if doctor.WARN in worst else f"[b {OK}]All good.[/]")
         self.app.call_from_thread(self.query_one("#doctor-title", Label).update, f"[b {C1}]Doctor[/]  {verdict}")
+
+
+class Divider(Static):
+    """Draggable vertical splitter between the two tab panes."""
+    DEFAULT_CSS = """
+    Divider { width: 1; height: 1fr; background: $panel; color: $text-muted; }
+    Divider:hover, Divider.-dragging { background: $primary; color: $background; }
+    """
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.dragging = False
+
+    def render(self):
+        return "\n".join("┃" for _ in range(max(1, self.size.height)))
+
+    def on_mouse_down(self, event):
+        self.dragging = True
+        self.add_class("-dragging")
+        self.capture_mouse()
+        event.stop()
+
+    def on_mouse_move(self, event):
+        if not self.dragging:
+            return
+        region = self.parent.region
+        if region.width:
+            self.screen.set_split(100 * (event.screen_x - region.x) / region.width, save=False)
+
+    def on_mouse_up(self, event):
+        if self.dragging:
+            self.dragging = False
+            self.remove_class("-dragging")
+            self.release_mouse()
+            self.screen.set_split(self.screen.pane_layout["left_pct"], save=True)
 
 
 class ConfirmModal(ModalScreen):
@@ -911,6 +962,13 @@ class ProblemScreen(Screen):
         Binding("p", "push", "Push"),
         Binding("D", "app.doctor", "Doctor"),
         Binding("question_mark", "help", "All keys"),
+        Binding("vertical_line", "toggle_split", "Split view on/off"),
+        Binding("m", "move_tab", "Move tab to other pane"),
+        Binding("s", "switch_side", "Switch pane"),
+        Binding("shift+left", "reorder(-1)", "Move tab left", show=False, priority=True),
+        Binding("shift+right", "reorder(1)", "Move tab right", show=False, priority=True),
+        Binding("less_than_sign", "resize(-5)", "Narrow left pane", show=False),
+        Binding("greater_than_sign", "resize(5)", "Widen left pane", show=False),
         Binding("n", "next_example", "Load example (Custom tab)", show=False),
         Binding("d", "toggle_diff", "Snapshot diff (Snapshots tab)", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
@@ -939,58 +997,298 @@ class ProblemScreen(Screen):
         self.asked_rating = False
         self.sel_level = None      # level tab last viewed; T, z and u act on it
         self.visible_status = {}   # level -> [status of each visible example] from the last run
+        self.pane_layout = load_layout(self.app.size.width)
+        self.logs = {"run": [], "perf": [], "custom": []}   # replayed when panes are rebuilt
+        self.active = {}           # side -> active pane id
+        self.focus_side = "left"
+        self.custom_text = None
+        self.stale_logs = set()    # logs written while hidden, re-wrapped when shown
 
     # ---- layout
+    def available(self):
+        """Pane ids that exist for this problem, in natural order ("levels" stands for every level tab)."""
+        ids = ["levels"]
+        if (self.pdir / "THEORY.md").exists():
+            ids.append("theory")
+        ids.append("tests")
+        if self.meta.get("clarify"):
+            ids.append("interviewer")
+        ids += ["run", "perf", "custom", "notes", "solution", "snapshots", "history"]
+        if (self.pdir / "followups.md").exists():
+            ids.append("followups")
+        if (self.pdir / "hints.md").exists():
+            ids.append("hints")
+        if self.complete():
+            ids.append("reference")
+        if (self.pdir / "REVIEW.md").exists():
+            ids.append("review")
+        return ids
+
+    def sides(self):
+        """(left ids, right ids) after applying the saved layout to the panes that exist."""
+        avail = self.available()
+        left = [x for x in self.pane_layout["left"] if x in avail]
+        right = [x for x in self.pane_layout["right"] if x in avail and x not in left]
+        for x in avail:                       # panes the layout doesn't mention go to their default side
+            if x not in left and x not in right:
+                (right if x in DEFAULT_RIGHT else left).append(x)
+        if not self.pane_layout["split"]:
+            combined = left + right
+            order = [x for x in self.pane_layout.get("order", []) if x in combined]
+            return order + [x for x in combined if x not in order], []
+        if not left:
+            left, right = right[:1], right[1:]
+        return left, right
+
+    def expand(self, ids):
+        out = []
+        for x in ids:
+            out += [f"level-{lv}" for lv in range(1, self.unlocked() + 1)] if x == "levels" else [x]
+        return out
+
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield Static(id="status")
-        with TabbedContent(id="tabs"):
-            for lv in range(1, self.unlocked() + 1):
-                yield self.level_pane(lv)
-            if (self.pdir / "THEORY.md").exists():
-                with TabPane("Theory", id="theory"):
-                    yield VerticalScroll(Markdown(self.read("THEORY.md")))
-            with TabPane("Tests", id="tests"):
-                yield VerticalScroll(Static(id="tests-view"))
-            if self.meta.get("clarify"):
-                with TabPane("Interviewer", id="interviewer"):
-                    yield VerticalScroll(Markdown(id="clarify-md"))
-            with TabPane("Run", id="run"):
-                yield RichLog(id="run-log", wrap=True, markup=True)
-            with TabPane("Perf", id="perf"):
-                yield RichLog(id="perf-log", wrap=False, markup=True)
-            with TabPane("Custom", id="custom"):
-                with Vertical(id="custom-box"):
-                    yield Static(id="custom-help")
-                    yield TextArea(self.initial_custom(), id="custom-input", soft_wrap=True,
-                                   show_line_numbers=True, tab_behavior="indent")
-                    with Horizontal(id="custom-buttons"):
-                        yield Button("▶ Run  ctrl+r", id="run-custom", variant="primary")
-                        yield Button("Load example  n", id="load-example")
-                    yield RichLog(id="custom-log", wrap=True, markup=True)
-            with TabPane("Notes", id="notes"):
-                yield VerticalScroll(Markdown(id="notes-md"))
-            with TabPane("Solution", id="solution"):
-                yield VerticalScroll(Static(id="coverage-summary"), Static(id="solution-code"))
-            with TabPane("Snapshots", id="snapshots"):
-                with Horizontal():
-                    yield OptionList(id="snap-list")
-                    yield VerticalScroll(Static(id="snap-code"), id="snap-view")
-            with TabPane("History", id="history"):
-                with VerticalScroll():
-                    yield DataTable(id="history-table", zebra_stripes=True, cursor_type="row")
-                    yield Static(id="timed-summary")
-            if (self.pdir / "followups.md").exists():
-                with TabPane("Follow-ups", id="followups"):
-                    yield VerticalScroll(Markdown(self.followups_text(), id="followups-md"))
-            if (self.pdir / "hints.md").exists():
-                yield self.hints_pane()
-            if self.complete():
-                yield self.reference_pane()
-            if (self.pdir / "REVIEW.md").exists():
-                with TabPane("Review", id="review"):
-                    yield VerticalScroll(Markdown(self.read("REVIEW.md")))
+        left, right = self.sides()
+        with Horizontal(id="split"):
+            with TabbedContent(id="tabs-left", classes="side"):
+                for pid in self.expand(left):
+                    yield self.build_pane(pid)
+            if right:
+                yield Divider(id="divider")
+                with TabbedContent(id="tabs-right", classes="side"):
+                    for pid in self.expand(right):
+                        yield self.build_pane(pid)
         yield KeyBar(hide=() if self.meta.get("clarify") else ("ask",), id="keybar")
+
+    def build_pane(self, pid):
+        if pid.startswith("level-"):
+            return self.level_pane(int(pid.split("-")[1]))
+        if pid == "theory":
+            return TabPane("Theory", VerticalScroll(Markdown(self.read("THEORY.md"))), id="theory")
+        if pid == "tests":
+            return TabPane("Tests", VerticalScroll(Static(id="tests-view")), id="tests")
+        if pid == "interviewer":
+            return TabPane("Interviewer", VerticalScroll(Markdown(id="clarify-md")), id="interviewer")
+        if pid == "run":
+            return TabPane("Run", RichLog(id="run-log", wrap=True, markup=True, min_width=30), id="run")
+        if pid == "perf":
+            return TabPane("Perf", RichLog(id="perf-log", wrap=False, markup=True), id="perf")
+        if pid == "custom":
+            return TabPane("Custom", Vertical(
+                Static(id="custom-help"),
+                TextArea(self.initial_custom(), id="custom-input", soft_wrap=True, show_line_numbers=True,
+                         tab_behavior="indent"),
+                Horizontal(Button("▶ Run  ctrl+r", id="run-custom", variant="primary"),
+                           Button("Load example  n", id="load-example"), id="custom-buttons"),
+                RichLog(id="custom-log", wrap=True, markup=True, min_width=30), id="custom-box"), id="custom")
+        if pid == "notes":
+            return TabPane("Notes", VerticalScroll(Markdown(id="notes-md")), id="notes")
+        if pid == "solution":
+            return TabPane("Solution", VerticalScroll(Static(id="coverage-summary"), Static(id="solution-code")),
+                           id="solution")
+        if pid == "snapshots":
+            return TabPane("Snapshots", Horizontal(OptionList(id="snap-list"),
+                                                   VerticalScroll(Static(id="snap-code"), id="snap-view")),
+                           id="snapshots")
+        if pid == "history":
+            return TabPane("History", VerticalScroll(DataTable(id="history-table", zebra_stripes=True,
+                                                               cursor_type="row"), Static(id="timed-summary")),
+                           id="history")
+        if pid == "followups":
+            return TabPane("Follow-ups", VerticalScroll(Markdown(self.followups_text(), id="followups-md")),
+                           id="followups")
+        if pid == "hints":
+            return self.hints_pane()
+        if pid == "reference":
+            return self.reference_pane()
+        if pid == "review":
+            return TabPane("Review", VerticalScroll(Markdown(self.read("REVIEW.md"))), id="review")
+        raise KeyError(pid)
+
+    # ---- tab helpers (two panes)
+    def tabbeds(self):
+        return list(self.query("TabbedContent.side"))
+
+    def side_name(self, tc):
+        return "right" if tc.id == "tabs-right" else "left"
+
+    def tabbed_of(self, pid):
+        for tc in self.tabbeds():
+            if tc.query(f"TabPane#{pid}"):
+                return tc
+        return None
+
+    def current_tabbed(self):
+        """The pane the user is working in: the one holding focus, else the last one used."""
+        node = self.focused
+        while node is not None:
+            if isinstance(node, TabbedContent) and "side" in node.classes:
+                return node
+            node = node.parent
+        tcs = {self.side_name(tc): tc for tc in self.tabbeds()}
+        return tcs.get(self.focus_side) or tcs.get("left")
+
+    def show_tab(self, pid, focus=True):
+        tc = self.tabbed_of(pid)
+        if tc is None:
+            return False
+        if focus:
+            tc.query_one(Tabs).focus()
+        tc.active = pid
+        self.focus_side = self.side_name(tc)
+        return True
+
+    def active_pid(self):
+        tc = self.current_tabbed()
+        return tc.active if tc else None
+
+    # ---- buffered logs (survive pane rebuilds)
+    def log_clear(self, name):
+        self.logs[name] = []
+        if self.query(f"#{name}-log"):
+            self.query_one(f"#{name}-log", RichLog).clear()
+
+    def log_write(self, name, item):
+        self.logs[name].append(item)
+        if self.query(f"#{name}-log"):
+            log = self.query_one(f"#{name}-log", RichLog)
+            if log.size.width:
+                log.write(item)
+            elif name not in self.stale_logs:    # hidden tab: wrapping now would use a bogus width
+                self.stale_logs.add(name)
+                self.call_after_refresh(self.replay_logs, {name})
+
+    def log_from_thread(self, name):
+        return lambda item: self.app.call_from_thread(self.log_write, name, item)
+
+    # ---- layout changes
+    def save_layout(self, left, right):
+        self.pane_layout["left"], self.pane_layout["right"] = left, right
+        save_settings(layout=self.pane_layout)
+
+    async def relayout(self):
+        """Rebuild both panes from the layout, keeping logs, custom input and the active tabs."""
+        if self.query("#custom-input"):
+            self.custom_text = self.query_one("#custom-input", TextArea).text
+        for tc in self.tabbeds():
+            self.active[self.side_name(tc)] = tc.active
+        await self.recompose()
+        self.populate()
+
+    def populate(self):
+        """Fill every pane after (re)composition."""
+        self.update_status()
+        self.refresh_tests()
+        if self.meta.get("clarify"):
+            self.refresh_clarify()
+        self.refresh_solution()
+        self.refresh_notes()
+        self.refresh_snapshots()
+        self.refresh_history()
+        mode = self.meta.get("mode")
+        self.query_one("#custom-help", Static).update(
+            f"[{C2}]Custom input[/] as JSON (" + ("an args list" if mode == "function" else
+                                                  "a list of [method, args...] ops" if mode == "class"
+                                                  else "the harness input") +
+            f"). [{DIM}]n loads the visible examples (also listed in the Tests tab). Expected output is shown "
+            f"only if the input satisfies the constraints of your current level. Esc leaves the editor so "
+            f"shortcut keys work again.[/]")
+        self.call_after_refresh(self.replay_logs)   # after layout, so lines wrap at the pane's real width
+        if self.pane_layout["split"] and self.query("#tabs-right"):
+            self.set_split(self.pane_layout["left_pct"], save=False)
+        for tc in self.tabbeds():
+            want = self.active.get(self.side_name(tc))
+            if want and tc.query(f"TabPane#{want}"):
+                tc.active = want
+
+    def replay_logs(self, names=None):
+        for name, items in self.logs.items():
+            if names is not None and name not in names:
+                continue
+            if self.query(f"#{name}-log"):
+                log = self.query_one(f"#{name}-log", RichLog)
+                if not log.size.width:          # still hidden: redo when its tab is shown
+                    self.stale_logs.add(name)
+                    continue
+                self.stale_logs.discard(name)
+                log.clear()
+                for it in items:
+                    log.write(it)
+
+    def set_split(self, pct, save=True):
+        pct = max(20, min(80, round(pct)))
+        self.pane_layout["left_pct"] = pct
+        if self.query("#tabs-right"):
+            self.query_one("#tabs-left").styles.width = f"{pct}%"
+            self.query_one("#tabs-right").styles.width = "1fr"
+        if save:
+            save_settings(layout=self.pane_layout)
+            self.call_after_refresh(self.replay_logs)   # re-wrap logs at the new width
+
+    async def action_toggle_split(self):
+        self.pane_layout["split"] = not self.pane_layout["split"]
+        save_settings(layout=self.pane_layout)
+        await self.relayout()
+        self.notify("Split view " + ("on: m moves a tab to the other pane, drag the divider (or < >) to resize"
+                                     if self.pane_layout["split"] else "off"), timeout=5)
+
+    def group_of(self, pid):
+        return "levels" if pid and pid.startswith("level-") else pid
+
+    async def action_move_tab(self):
+        pid = self.active_pid()
+        if not pid:
+            return
+        self.pane_layout["split"] = True              # moving a tab implies split view
+        g = self.group_of(pid)
+        left, right = self.sides()
+        src, dst = (left, right) if g in left else (right, left)
+        src.remove(g)
+        dst.append(g)
+        if not left:                             # never leave the left pane empty
+            left.append(right.pop(0))
+        self.save_layout(left, right)
+        await self.relayout()
+        self.show_tab(pid)
+        self.notify(f"Moved {'the level tabs' if g == 'levels' else pid} to the "
+                    f"{'right' if g in right else 'left'} pane.", timeout=3)
+
+    async def action_reorder(self, step):
+        if isinstance(self.focused, (TextArea, Input)):
+            raise SkipAction()
+        pid = self.active_pid()
+        if not pid:
+            return
+        g = self.group_of(pid)
+        left, right = self.sides()
+        lst = left if g in left else right
+        i = lst.index(g)
+        j = max(0, min(len(lst) - 1, i + step))
+        if i == j:
+            return
+        lst.insert(j, lst.pop(i))
+        if self.pane_layout["split"]:
+            self.save_layout(left, right)
+        else:                                    # single pane: its own order; the split sides stay as they were
+            self.pane_layout["order"] = lst
+            save_settings(layout=self.pane_layout)
+        await self.relayout()
+        self.show_tab(pid)
+
+    def action_switch_side(self):
+        tcs = {self.side_name(tc): tc for tc in self.tabbeds()}
+        if "right" not in tcs:
+            self.notify("Split view is off (| turns it on).")
+            return
+        other = "right" if self.side_name(self.current_tabbed()) == "left" else "left"
+        tcs[other].query_one(Tabs).focus()
+        self.focus_side = other
+
+    def action_resize(self, delta):
+        if not self.query("#tabs-right"):
+            return
+        self.set_split(self.pane_layout["left_pct"] + delta)
 
     def level_pane(self, lv):
         name = f"Lv{lv}" + ("·pre" if lv <= self.meta.get("prefilled_levels", 0) else "")
@@ -1007,24 +1305,11 @@ class ProblemScreen(Screen):
 
     def on_mount(self):
         self.sel_level = self.unlocked()
-        self.update_status()
-        self.refresh_tests()
-        if self.meta.get("clarify"):
-            self.refresh_clarify()
-        self.refresh_solution()
-        self.refresh_notes()
-        self.refresh_snapshots()
-        self.refresh_history()
         cur, _ = runner.current_level(self.meta)
-        self.query_one("#tabs", TabbedContent).active = f"level-{min(cur, self.unlocked())}"
-        mode = self.meta.get("mode")
-        self.query_one("#custom-help", Static).update(
-            f"[{C2}]Custom input[/] as JSON (" + ("an args list" if mode == "function" else
-                                                  "a list of [method, args...] ops" if mode == "class"
-                                                  else "the harness input") +
-            f"). [{DIM}]n loads the visible examples (also listed in the Tests tab). Expected output is shown "
-            f"only if the input satisfies the constraints of your current level. Esc leaves the editor so "
-            f"shortcut keys work again.[/]")
+        self.populate()
+        self.show_tab(f"level-{min(cur, self.unlocked())}", focus=False)
+        if self.tabbed_of("run") is not None and self.tabbed_of("run").id == "tabs-right":
+            self.query_one("#tabs-right", TabbedContent).active = "run"
         self.set_interval(1, self.tick)
         if (self.pdir / "THEORY.md").exists() and runner.current_level(self.meta)[1] <= self.meta.get("prefilled_levels", 0):
             self.notify("This problem has a THEORY.md. Read the Theory tab first.", timeout=6)
@@ -1069,6 +1354,8 @@ class ProblemScreen(Screen):
         return out
 
     def initial_custom(self):
+        if self.custom_text is not None:
+            return self.custom_text
         if self.custom_path().exists():
             return self.custom_path().read_text()
         ex = self.examples()
@@ -1228,9 +1515,14 @@ class ProblemScreen(Screen):
 
     def on_tabbed_content_tab_activated(self, event):
         pid = event.pane.id if event.pane is not None else None
+        if "side" in event.tabbed_content.classes:
+            self.focus_side = self.side_name(event.tabbed_content)
+            self.active[self.focus_side] = pid
         if pid and pid.startswith("level-"):
             self.sel_level = int(pid.split("-")[1])
             self.update_status()
+        if pid in self.stale_logs:
+            self.call_after_refresh(self.replay_logs, {pid})
         if pid == "solution":
             self.refresh_solution()
         elif pid == "notes":
@@ -1246,7 +1538,7 @@ class ProblemScreen(Screen):
         self.app.pop_screen()
 
     def action_scroll_pane(self, dy):
-        tabs = self.query_one("#tabs", TabbedContent)
+        tabs = self.current_tabbed()
         try:
             pane = tabs.get_pane(tabs.active)
         except Exception:  # noqa: BLE001
@@ -1262,7 +1554,7 @@ class ProblemScreen(Screen):
         self.action_tab(step)
 
     def action_tab(self, step):
-        tabs = self.query_one("#tabs", TabbedContent)
+        tabs = self.current_tabbed()
         prefix = "--content-tab-"
         ids = [t.id[len(prefix):] for t in tabs.query(Tab) if t.id and t.id.startswith(prefix)]
         if tabs.active in ids:
@@ -1333,9 +1625,7 @@ class ProblemScreen(Screen):
             return
         self.refresh_clarify()
         self.update_status()
-        tabs = self.query_one("#tabs", TabbedContent)
-        tabs.query_one(Tabs).focus()
-        tabs.active = "interviewer"
+        self.show_tab("interviewer")
 
     # ---- visible tests
     def refresh_tests(self):
@@ -1364,13 +1654,13 @@ class ProblemScreen(Screen):
 
     def action_notes(self):
         err = open_in_editor(ensure_notes(self.pdir))
-        self.query_one("#tabs", TabbedContent).active = "notes"
+        self.show_tab("notes")
         self.refresh_notes()
         self.notify(err or "Opened notes.md in VS Code. The Notes tab refreshes when you open it.",
                     severity="error" if err else "information")
 
     def action_goto_custom(self):
-        self.query_one("#tabs", TabbedContent).active = "custom"
+        self.show_tab("custom")
         self.query_one("#custom-input", TextArea).focus()
 
     def action_next_example(self):
@@ -1387,12 +1677,12 @@ class ProblemScreen(Screen):
             return
         level, label, idx, test, _ = self.last_fail
         self.query_one("#custom-input", TextArea).load_text(format_args(test["input"]))
-        self.query_one("#tabs", TabbedContent).active = "custom"
+        self.show_tab("custom")
         self.query_one("#custom-input", TextArea).focus()
         self.notify(f"Copied level {level} {label} #{idx + 1} into Custom. Shrink it, then ctrl+r.")
 
     def action_toggle_diff(self):
-        if self.query_one("#tabs", TabbedContent).active != "snapshots":
+        if self.active_pid() != "snapshots":
             return
         self.snap_diff = not self.snap_diff
         self.show_snapshot(self.snap_selected)
@@ -1480,13 +1770,11 @@ class ProblemScreen(Screen):
             return
         lv = self.sel_level or self.unlocked()
         self.busy = True
-        tabs = self.query_one("#tabs", TabbedContent)
-        tabs.query_one(Tabs).focus()
-        tabs.active = "run"
-        log = self.query_one("#run-log", RichLog)
-        log.clear()
-        log.write(f"[b {C1}]▶ Level {lv} only[/]  [{DIM}](not logged; limit {self.meta['time_limit_s']}s per test)[/]")
-        self.run_tests_worker(lv, False, log, only=lv)
+        self.show_tab("run")
+        self.log_clear("run")
+        self.log_write("run", f"[b {C1}]▶ Level {lv} only[/]  [{DIM}](not logged; limit "
+                              f"{self.meta['time_limit_s']}s per test)[/]")
+        self.run_tests_worker(lv, False, only=lv)
 
     # ---- timed mode
     def load_timer(self):
@@ -1571,17 +1859,16 @@ class ProblemScreen(Screen):
             self.notify("A run is already in progress.")
             return
         self.busy = True
-        self.query_one("#tabs", TabbedContent).active = "run"
-        log = self.query_one("#run-log", RichLog)
-        log.clear()
+        self.show_tab("run")
+        self.log_clear("run")
         cur, _ = runner.current_level(self.meta)
-        log.write(f"[b {C1}]▶ {'Examples only' if visible_only else 'Full run'}[/]  levels 1..{cur}  "
+        self.log_write("run", f"[b {C1}]▶ {'Examples only' if visible_only else 'Full run'}[/]  levels 1..{cur}  "
                   f"[{DIM}](limit {self.meta['time_limit_s']}s per test)[/]")
-        self.run_tests_worker(cur, visible_only, log)
+        self.run_tests_worker(cur, visible_only)
 
     @work(thread=True, exclusive=True, group="tests")
-    def run_tests_worker(self, target, visible_only, log, only=None):
-        write = lambda s: self.app.call_from_thread(log.write, s)  # noqa: E731
+    def run_tests_worker(self, target, visible_only, only=None):
+        write = self.log_from_thread("run")
         try:
             def on_level(entry):
                 colour, icon = (OK, "✓") if entry["ok"] else (C1, "✗")
@@ -1646,17 +1933,25 @@ class ProblemScreen(Screen):
         self.update_status()
         self.refresh_history()
         self.refresh_snapshots()
-        tabs = self.query_one("#tabs", TabbedContent)
+        new = []
         if self.complete() and not self.query("#reference"):
-            tabs.add_pane(self.reference_pane(), after="history")
-            self.notify("Problem complete: the Reference tab is now available.", timeout=6)
+            new.append("Problem complete: the Reference tab is now available.")
         for lv in range(self.shown_levels + 1, self.unlocked() + 1):
-            tabs.add_pane(self.level_pane(lv), after=f"level-{lv - 1}")
-            self.notify(f"Level {lv} unlocked: see the Lv{lv} tab.", timeout=6)
+            new.append(f"Level {lv} unlocked: see the Lv{lv} tab.")
+        if new:
+            self.relayout_then(None)
+            for msg in new:
+                self.notify(msg, timeout=6)
         rec = runner.problem_record(self.meta) or {}
         if self.complete() and not rec.get("rating") and not self.asked_rating:
             self.asked_rating = True
             self.action_rate()
+
+    @work(exclusive=True, group="layout")
+    async def relayout_then(self, pid):
+        await self.relayout()
+        if pid:
+            self.show_tab(pid)
 
     # ---- rating, redo, hints, profiling, coverage
     def action_rate(self):
@@ -1725,12 +2020,11 @@ class ProblemScreen(Screen):
         if not ok:
             self.app.push_screen(LogModal("Couldn't get a hint", [escape(text)]))
             return
-        tabs = self.query_one("#tabs", TabbedContent)
         if self.query("#hints"):
             self.query_one("#hints-md", Markdown).update(self.read("hints.md"))
+            self.show_tab("hints")
         else:
-            tabs.add_pane(self.hints_pane(), after="history")
-        tabs.active = "hints"
+            self.relayout_then("hints")
         self.update_status()
 
     def action_profile(self):
@@ -1739,22 +2033,20 @@ class ProblemScreen(Screen):
             return
         level = self.sel_level or runner.current_level(self.meta)[0]
         self.busy = True
-        tabs = self.query_one("#tabs", TabbedContent)
-        tabs.query_one(Tabs).focus()
-        tabs.active = "perf"
-        log = self.query_one("#perf-log", RichLog)
-        log.clear()
+        self.show_tab("perf")
+        self.log_clear("perf")
+        def log(x): self.log_write("perf", x)
         intended = (self.meta.get("complexity") or {}).get(str(level))
-        log.write(f"[b {C1}]Profiling level {level}[/]  [{DIM}]your solution vs the reference on growing inputs "
+        log(f"[b {C1}]Profiling level {level}[/]  [{DIM}]your solution vs the reference on growing inputs "
                   f"(up to n={self.meta.get('profile_max_n', 10000)}; each size capped at 15s)[/]")
         if intended:
-            log.write(f"[{DIM}]intended:[/] {escape(intended)}")
-        log.write(f"\n  {'n':>8}  {'yours':>11}  {'reference':>11}  {'ratio':>7}  {'your mem':>9}  status")
-        self.profile_worker(level, log)
+            log(f"[{DIM}]intended:[/] {escape(intended)}")
+        log(f"\n  {'n':>8}  {'yours':>11}  {'reference':>11}  {'ratio':>7}  {'your mem':>9}  status")
+        self.profile_worker(level)
 
     @work(thread=True, exclusive=True, group="tests")
-    def profile_worker(self, level, log):
-        write = lambda s: self.app.call_from_thread(log.write, s)  # noqa: E731
+    def profile_worker(self, level):
+        write = self.log_from_thread("perf")
         try:
             def on_point(p):
                 t = f"{p['t'] * 1000:.1f} ms" if p.get("t") is not None else "-"
@@ -1807,9 +2099,7 @@ class ProblemScreen(Screen):
         if "error" in self.cov:
             self.notify(self.cov["error"], severity="error")
             return
-        tabs = self.query_one("#tabs", TabbedContent)
-        tabs.query_one(Tabs).focus()
-        tabs.active = "solution"
+        self.show_tab("solution")
         self.refresh_solution()
 
     # ---- custom input
@@ -1818,24 +2108,23 @@ class ProblemScreen(Screen):
             self.notify("A run is already in progress.")
             return
         text = self.query_one("#custom-input", TextArea).text
-        log = self.query_one("#custom-log", RichLog)
-        log.clear()
+        self.log_clear("custom")
         try:
             inp = json.loads(text)
         except json.JSONDecodeError as e:
-            log.write(f"[{BAD}]Not valid JSON:[/] {escape(str(e))}")
+            self.log_write("custom", f"[{BAD}]Not valid JSON:[/] {escape(str(e))}")
             return
         try:
             self.custom_path().write_text(text)
         except OSError:
             pass
         self.busy = True
-        self.query_one("#tabs", TabbedContent).active = "custom"
-        log.write(f"[{DIM}]running...[/]")
-        self.run_custom_worker(inp, log, self.unlocked())
+        self.show_tab("custom", focus=False)
+        self.log_write("custom", f"[{DIM}]running...[/]")
+        self.run_custom_worker(inp, self.unlocked())
 
     @work(thread=True, exclusive=True, group="tests")
-    def run_custom_worker(self, inp, log, level):
+    def run_custom_worker(self, inp, level):
         parts = []
         try:
             valid, why = False, ""
@@ -1858,9 +2147,9 @@ class ProblemScreen(Screen):
             parts = [f"[{BAD}]error: {escape(repr(e))}[/]"]
         finally:
             def show():
-                log.clear()
+                self.log_clear("custom")
                 for p in parts:
-                    log.write(p)
+                    self.log_write("custom", p)
                 self.busy = False
             self.app.call_from_thread(show)
 
@@ -2019,8 +2308,9 @@ class PracticeApp(App):
     DataTable > .datatable--even-row { background: $surface; }
     DataTable > .datatable--cursor { background: $primary 60%; text-style: bold; }
     #status { padding: 0 1; height: auto; background: $panel; border-bottom: tall $primary; }
-    #tabs { height: 1fr; }
-    #tabs > ContentSwitcher { height: 1fr; }
+    #split { height: 1fr; }
+    TabbedContent.side { height: 1fr; width: 1fr; }
+    TabbedContent.side > ContentSwitcher { height: 1fr; }
     TabPane { height: 1fr; }
     Tabs { background: $surface; }
     TabPane VerticalScroll { padding: 0 1; }
