@@ -38,6 +38,7 @@ from textual.theme import Theme
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Markdown, OptionList, RichLog,
                              Static, Tab, TabbedContent, TabPane, Tabs, TextArea)
 
+import autosync
 import pick_next
 import runner
 
@@ -556,6 +557,7 @@ class HomeScreen(Screen):
             f"  [{DIM}]next step-up check:[/] {since}/{gap} problems",
             f"  [{C2}]{done}[/] solved · [{C1}]{started - done}[/] in progress · {len(problems)} total",
             f"  [{C2}]{levels_done}[/] levels passed · [{C2}]{attempts}[/] test runs",
+            self.sync_line(),
             "",
             h("Next problem"),
         ]
@@ -583,6 +585,18 @@ class HomeScreen(Screen):
         if log:
             lines += ["", h("Tier history")] + [f"  [{DIM}]{escape(x)}[/]" for x in log[-4:]]
         return "\n".join(lines)
+
+    def sync_line(self):
+        if not autosync.enabled():
+            return f"  [{DIM}]auto-push off · p to push[/]"
+        st = autosync.last_status()
+        if not st:
+            return f"  [{DIM}]auto-push on · nothing synced yet[/]"
+        when = datetime.datetime.fromtimestamp(st["ts"]).strftime("%a %H:%M")
+        if st["ok"]:
+            return f"  [{OK}]✓ synced[/] [{DIM}]{when} ({escape(st['msg'])})[/]"
+        return (f"  [b {BAD}]✗ last sync failed[/] [{DIM}]{when}: {escape(st['msg'][:90])}[/]\n"
+                f"  [{DIM}]press p to retry; details: python autosync.py --status[/]")
 
     def selected_dir(self):
         table = self.query_one("#problems", DataTable)

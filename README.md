@@ -71,9 +71,13 @@ Every problem ends with `followups.md`: ungraded design questions (scaling, fail
 
 After you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming, Python idioms, feedback on your follow-up answers, and one thing to practise next.
 
+## Auto-push
+
+Whenever `progress.json` changes (a full test run, marking a problem bad, finishing a timed session), `runner.py` starts `autosync.py` in the background: it commits `progress.json` plus that problem's folder (solution, snapshots, notes, answers), rebases onto `origin/main` and pushes. It never blocks a run; one sync runs at a time and later requests are merged. If a rebase conflicts it is aborted (your commit stays local) and the failure is shown on the TUI dashboard; `p` retries. `python autosync.py --status` shows the last result. Turn it off with `PRACTICE_AUTOPUSH=0` or `{"autopush": false}` in `.tui_settings.json`.
+
 ## One problem at a time
 
-A new problem is only generated once every earlier problem is fully solved (or marked broken with `b` in the TUI / `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Push your progress after solving (`p` in the TUI), or the next run won't see it.
+A new problem is only generated once every earlier problem is fully solved (or marked broken with `b` in the TUI / `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Progress is pushed automatically after each run (see Auto-push), so the next scheduled run sees it.
 
 ## Difficulty and selection
 

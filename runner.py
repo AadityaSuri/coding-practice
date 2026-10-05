@@ -288,6 +288,15 @@ def _save_progress(data):
     tmp.replace(PROGRESS)
 
 
+def _autosync(meta):
+    """Commit + push progress.json and the problem's folder in the background (see autosync.py)."""
+    try:
+        import autosync
+        return autosync.trigger([ROOT / "problems" / meta["id"]])
+    except Exception:  # noqa: BLE001  - syncing must never break a test run
+        return False
+
+
 def _record(data, meta):
     now = int(time.time())
     return data["problems"].setdefault(meta["id"], {
@@ -346,6 +355,7 @@ def record_run(meta, consecutive, pdir=None, result=None):
         for lvl in newly:
             if lvl > meta.get("prefilled_levels", 0):
                 (snap_dir / f"level{lvl}.py").write_text(code)
+    _autosync(meta)
     return rec
 
 
@@ -355,6 +365,7 @@ def record_timed_session(meta, session):
     rec = _record(data, meta)
     rec.setdefault("timed_sessions", []).append(session)
     _save_progress(data)
+    _autosync(meta)
     return rec
 
 
@@ -363,6 +374,7 @@ def mark_bad(meta, reason):
     rec = _record(data, meta)
     rec["bad"], rec["bad_reason"] = True, reason
     _save_progress(data)
+    _autosync(meta)
 
 
 # --------------------------------------------------------------------------
@@ -402,19 +414,25 @@ def format_failure(meta, level, label, idx, test, r):
 
 
 def after_run_messages(meta, rec, consecutive, target, problem_path):
+    try:
+        import autosync
+        auto = autosync.enabled()
+    except Exception:  # noqa: BLE001
+        auto = False
+    rel = Path(problem_path).resolve().relative_to(ROOT).as_posix()
+    manual = f"git add {rel} progress.json && git commit -m 'solve {meta['id']}' && git push"
     if rec["levels_passed"] == meta["levels"]:
         msgs = ["Problem complete."]
         if (Path(problem_path) / "followups.md").exists():
             msgs.append("Design follow-ups: see followups.md; write your answers in answers.md (reviewed with your code).")
-        rel = Path(problem_path).resolve().relative_to(ROOT).as_posix()
-        msgs.append(f"Commit your work so it can be reviewed and reused:\n  git add {rel} progress.json && "
-                    f"git commit -m 'solve {meta['id']}' && git push")
+        msgs.append("Your solution and progress are being pushed in the background, so the next scheduled run can "
+                    "review it." if auto else f"Commit your work so it can be reviewed and reused:\n  {manual}")
         return msgs
     msgs = []
     if consecutive == target and target < meta["levels"]:
         msgs.append(f"Level {target + 1} unlocked: open level{target + 1}.md")
     msgs.append(f"logged: attempt {rec['attempts']}, levels passed {rec['levels_passed']}/{meta['levels']}. "
-                f"Commit and push progress.json (and your solution.py).")
+                + ("Pushed automatically in the background." if auto else "Commit and push progress.json and your solution."))
     return msgs
 
 
