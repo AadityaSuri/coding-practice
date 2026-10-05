@@ -3,16 +3,14 @@
 
 Usage: python tools/validate.py problems/<id>
 
-Exit code 0 only if every check passes. Checks:
-  1. meta.json fields, problem.md, file layout, test counts, file size
-  2. reference == brute on thousands of small random inputs + edge + visible
-  3. reference passes the full suite through the same runner users get, with
-     per-test time <= limit/4 (4x safety margin)
-  4. the starter stub runs and fails (it must return wrong answers, not crash)
-  5. warnings only: brute force passing every large test, or degenerate answers
+Exit code 0 only if every check passes:
+  1. layout: meta.json fields, level1.md..levelN.md each with an example, test files, sizes
+  2. per level: reference == brute on many small random inputs + edge + visible cases
+  3. reference passes every level's tests through the runner within limit/4 per test
+  4. starter stub runs and fails level 1 without crashing
+Warnings (don't block): brute passes every large test; most expected outputs identical.
 """
 import copy
-import importlib.util
 import json
 import random
 import sys
@@ -24,14 +22,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import runner  # noqa: E402
-from pick_next import TOPICS  # noqa: E402
+from pick_next import THEMES  # noqa: E402
 
-CROSS_CHECK_CASES = 3000
-CROSS_CHECK_SECONDS = 90
-MIN_CROSS_CHECKED = 500
-MAX_HIDDEN_BYTES = 6_000_000
-REQUIRED_META = ["id", "title", "topic", "difficulty", "function", "time_limit_s",
-                 "compare", "summary", "created", "variant_of"]
+CROSS_CHECK_TOTAL = 3000
+CROSS_CHECK_SECONDS = 120
+MIN_PER_LEVEL = 300
+MAX_LEVEL_BYTES = 4_000_000
+REQUIRED_META = ["id", "title", "theme", "tier", "levels", "mode", "entry", "time_limit_s",
+                 "compare", "summary", "skills", "created", "variant_of"]
 
 errors, warnings = [], []
 
@@ -50,133 +48,139 @@ def ok(msg):
     print(f"ok    {msg}")
 
 
-def load(path):
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def check_layout(pdir):
-    meta = None
-    for rel in ["problem.md", "solution.py", "meta.json", "tests/visible.json", "tests/hidden.json",
-                "_ref/reference.py", "_ref/brute.py", "_ref/gen_tests.py"]:
-        if not (pdir / rel).is_file():
-            fail(f"missing file: {rel}")
-    if errors:
+    if not (pdir / "meta.json").is_file():
+        fail("missing meta.json")
         return None
     meta = json.loads((pdir / "meta.json").read_text())
-    for k in REQUIRED_META:
-        if k not in meta:
-            fail(f"meta.json missing '{k}'")
-    if errors:
+    missing = [k for k in REQUIRED_META if k not in meta]
+    if missing:
+        fail(f"meta.json missing {missing}")
         return None
     if meta["id"] != pdir.name:
-        fail(f"meta id '{meta['id']}' != folder name '{pdir.name}'")
-    if meta["topic"] not in TOPICS:
-        fail(f"topic '{meta['topic']}' not in pick_next.TOPICS")
-    if meta["difficulty"] not in (1, 2, 3, 4, 5):
-        fail("difficulty must be 1-5")
+        fail(f"meta id '{meta['id']}' != folder '{pdir.name}'")
+    if meta["theme"] not in THEMES:
+        fail(f"theme '{meta['theme']}' not in pick_next.THEMES")
+    if meta["tier"] not in range(1, 6):
+        fail("tier must be 1-5")
+    if meta["levels"] not in range(2, 6):
+        fail("levels must be 2-5")
+    if meta["mode"] not in ("function", "class", "custom"):
+        fail("mode must be function|class|custom")
     if meta["compare"] not in ("exact", "unordered", "float"):
         fail("compare must be exact|unordered|float")
-    if not (0.5 <= meta["time_limit_s"] <= 10):
-        fail("time_limit_s must be between 0.5 and 10")
-    md = (pdir / "problem.md").read_text()
-    if md.lower().count("example") < 2:
-        fail("problem.md should show at least 2 examples")
-    visible = json.loads((pdir / "tests/visible.json").read_text())
-    hidden = json.loads((pdir / "tests/hidden.json").read_text())
-    if not 2 <= len(visible) <= 3:
-        fail(f"need 2-3 visible tests, have {len(visible)}")
-    if not 30 <= len(hidden) <= 70:
-        fail(f"need 30-70 hidden tests, have {len(hidden)}")
-    size = (pdir / "tests/hidden.json").stat().st_size
-    if size > MAX_HIDDEN_BYTES:
-        fail(f"hidden.json is {size / 1e6:.1f}MB (max {MAX_HIDDEN_BYTES / 1e6:.0f}MB); shrink the large cases")
+    if not 0.5 <= meta["time_limit_s"] <= 10:
+        fail("time_limit_s must be in [0.5, 10]")
+    files = ["solution.py", "_ref/reference.py", "_ref/brute.py", "_ref/gen_tests.py"]
+    files += [f"level{i}.md" for i in range(1, meta["levels"] + 1)]
+    files += [f"tests/level{i}.json" for i in range(1, meta["levels"] + 1)]
+    if meta["mode"] == "custom":
+        files.append("harness.py")
+    for rel in files:
+        if not (pdir / rel).is_file():
+            fail(f"missing {rel}")
+    if errors:
+        return None
+    for i in range(1, meta["levels"] + 1):
+        if "example" not in (pdir / f"level{i}.md").read_text().lower():
+            fail(f"level{i}.md has no example")
+        path = pdir / "tests" / f"level{i}.json"
+        suite = json.loads(path.read_text())
+        if not 1 <= len(suite["visible"]) <= 3:
+            fail(f"level {i}: need 1-3 visible tests, have {len(suite['visible'])}")
+        if not 8 <= len(suite["hidden"]) <= 40:
+            fail(f"level {i}: need 8-40 hidden tests, have {len(suite['hidden'])}")
+        if path.stat().st_size > MAX_LEVEL_BYTES:
+            fail(f"level {i}: tests are {path.stat().st_size / 1e6:.1f}MB (max {MAX_LEVEL_BYTES / 1e6:.0f}MB)")
     if not errors:
-        ok(f"layout and meta ({len(visible)} visible, {len(hidden)} hidden, {size / 1e6:.2f}MB)")
+        ok(f"layout: {meta['levels']} levels, mode={meta['mode']}, entry={meta['entry']}")
     return meta
 
 
 def cross_check(pdir, meta):
-    ref = getattr(load(pdir / "_ref/reference.py"), meta["function"])
-    brute = getattr(load(pdir / "_ref/brute.py"), meta["function"])
-    gen = load(pdir / "_ref/gen_tests.py")
-    if not hasattr(gen, "valid"):
-        fail("gen_tests.py must define valid(args) -> bool that encodes the statement's constraints")
-        return
-    rng = random.Random(zlib.crc32(("xcheck" + meta["id"]).encode()))
-    cases = [list(a) for a in gen.visible()] + [list(a) for a in gen.edge()]
-    deadline = time.time() + CROSS_CHECK_SECONDS
-    n = 0
-    while n < CROSS_CHECK_CASES and time.time() < deadline:
-        cases.append(gen.small(rng))
-        n += 1
-    checked = 0
-    for args in cases:
-        if not gen.valid(list(args)):
-            fail(f"gen_tests produced an input violating valid(): {json.dumps(args)[:300]}")
+    ref = runner._load_module(pdir / "_ref/reference.py", "reference")
+    brute = runner._load_module(pdir / "_ref/brute.py", "brute")
+    gen = runner._load_module(pdir / "_ref/gen_tests.py", "gen_tests")
+    class_mode = meta["mode"] == "class"
+    per_level = CROSS_CHECK_TOTAL // meta["levels"]
+    budget = CROSS_CHECK_SECONDS / meta["levels"]
+    for level in range(1, meta["levels"] + 1):
+        rng = random.Random(zlib.crc32(f"xcheck/{meta['id']}/{level}".encode()))
+        cases = list(gen.visible(level)) + list(gen.edge(level))
+        deadline = time.time() + budget
+        n = 0
+        checked = 0
+        while True:
+            if checked < len(cases):
+                inp = cases[checked]
+            elif n < per_level and time.time() < deadline:
+                inp = gen.small(rng, level)
+                n += 1
+            else:
+                break
+            if not gen.valid(copy.deepcopy(inp), level):
+                fail(f"level {level}: generator produced input violating valid(): {json.dumps(inp)[:300]}")
+                return
+            a = runner._execute(meta, ref, copy.deepcopy(inp), pdir)
+            b = runner._execute(meta, brute, copy.deepcopy(inp), pdir)
+            if not runner.equal(a, b, meta["compare"], class_mode):
+                fail(f"level {level}: reference != brute on {json.dumps(inp)[:400]}\n"
+                     f"      reference={json.dumps(a, default=str)[:300]}\n      brute={json.dumps(b, default=str)[:300]}")
+                return
+            checked += 1
+        if checked - len(cases) < MIN_PER_LEVEL:
+            fail(f"level {level}: only {checked - len(cases)} random cross-checks finished; make small() cheaper")
             return
-        a = ref(*copy.deepcopy(args))
-        b = brute(*copy.deepcopy(args))
-        if not runner.equal(a, b, meta["compare"]):
-            fail(f"reference != brute on input {json.dumps(args)[:300]}\n      reference={a!r}\n      brute={b!r}")
+        ok(f"level {level}: reference == brute on {checked} cases")
+
+
+def reference_suites(pdir, meta):
+    worst = 0.0
+    for level in range(1, meta["levels"] + 1):
+        suite = runner.load_level(pdir, level)
+        tests = suite["visible"] + suite["hidden"]
+        res = runner.run_tests(pdir, pdir / "_ref/reference.py", meta, tests)
+        bad = [(i, r) for i, r in enumerate(res) if r["status"] != "pass"]
+        if bad:
+            i, r = bad[0]
+            fail(f"level {level}: reference fails {len(bad)}/{len(tests)} via runner; first #{i + 1} "
+                 f"[{r['status']}] {r['error'] or ''}")
             return
-        checked += 1
-    if checked < MIN_CROSS_CHECKED:
-        fail(f"only {checked} cross-checks completed in {CROSS_CHECK_SECONDS}s (need {MIN_CROSS_CHECKED}); make small() cheaper for brute")
+        worst = max(worst, max(r["elapsed"] for r in res))
+        if meta["mode"] != "custom":
+            top, cnt = Counter(json.dumps(t["expected"], sort_keys=True) for t in suite["hidden"]).most_common(1)[0]
+            if cnt / len(suite["hidden"]) > 0.6:
+                warn(f"level {level}: {cnt}/{len(suite['hidden'])} hidden tests share one expected output")
+    if worst > meta["time_limit_s"] / 4:
+        fail(f"slowest reference test {worst:.3f}s > limit/4 ({meta['time_limit_s'] / 4:.3f}s)")
     else:
-        ok(f"reference == brute on {checked} cases")
+        ok(f"reference passes every level; slowest test {worst:.3f}s (limit {meta['time_limit_s']}s)")
 
 
-def reference_suite(pdir, meta, visible, hidden):
-    tests = visible + hidden
-    res = runner.run_tests(pdir / "_ref/reference.py", meta["function"], tests, meta["time_limit_s"], meta["compare"])
-    bad = [(i, r) for i, r in enumerate(res) if r["status"] != "pass"]
-    if bad:
-        i, r = bad[0]
-        fail(f"reference failed {len(bad)}/{len(tests)} tests through the runner; first: #{i + 1} [{r['status']}] {r['error'] or ''}")
-        return
-    worst = max(r["elapsed"] for r in res)
-    cap = meta["time_limit_s"] / 4
-    if worst > cap:
-        fail(f"slowest reference test took {worst:.3f}s > limit/4 = {cap:.3f}s; raise time_limit_s or shrink large cases")
-    else:
-        ok(f"reference passes all {len(tests)} tests; slowest {worst:.3f}s (limit {meta['time_limit_s']}s)")
-
-
-def stub_check(pdir, meta, visible, hidden):
-    tests = visible + hidden
-    res = runner.run_tests(pdir / "solution.py", meta["function"], tests, meta["time_limit_s"], meta["compare"])
+def stub_check(pdir, meta):
+    suite = runner.load_level(pdir, 1)
+    tests = suite["visible"] + suite["hidden"]
+    res = runner.run_tests(pdir, pdir / "solution.py", meta, tests)
     errs = [r for r in res if r["status"] == "error"]
     if errs:
-        fail(f"starter stub raised instead of returning: {errs[0]['error']} (use `pass` as the body)")
-        return
-    passed = sum(r["status"] == "pass" for r in res)
-    if passed == len(tests):
-        fail("starter stub passes every test")
+        fail(f"starter stub crashes on level 1: {errs[0]['error']} (bodies should be `pass`)")
+    elif all(r["status"] == "pass" for r in res):
+        fail("starter stub passes level 1")
     else:
-        ok(f"starter stub fails as expected ({passed}/{len(tests)} pass by accident)")
+        ok("starter stub runs and fails level 1")
 
 
-def brute_on_large(pdir, meta, hidden):
-    large = [t for t in hidden if t.get("kind") == "large"]
+def brute_on_large(pdir, meta):
+    large = [t for lv in range(1, meta["levels"] + 1) for t in runner.load_level(pdir, lv)["hidden"]
+             if t["kind"] == "large"]
     if not large:
-        fail("no large tests in hidden.json")
+        fail("no large tests")
         return
-    res = runner.run_tests(pdir / "_ref/brute.py", meta["function"], large, meta["time_limit_s"], meta["compare"])
-    passed = sum(r["status"] == "pass" for r in res)
-    if passed == len(large):
-        warn("brute force passes every large test; slow solutions would not be caught")
+    res = runner.run_tests(pdir, pdir / "_ref/brute.py", meta, large)
+    if all(r["status"] == "pass" for r in res):
+        warn("brute passes every large test (fine if efficiency isn't the point at this tier)")
     else:
-        ok(f"brute force fails {len(large) - passed}/{len(large)} large tests (tests separate slow solutions)")
-
-
-def degenerate(hidden):
-    counts = Counter(json.dumps(t["expected"]) for t in hidden)
-    top, n = counts.most_common(1)[0]
-    if n / len(hidden) > 0.85:
-        warn(f"{n}/{len(hidden)} hidden tests share the same expected output ({top[:40]})")
+        ok(f"brute fails {sum(r['status'] != 'pass' for r in res)}/{len(large)} large tests")
 
 
 def main():
@@ -185,19 +189,16 @@ def main():
     meta = check_layout(pdir)
     if meta is None:
         sys.exit(1)
-    visible = json.loads((pdir / "tests/visible.json").read_text())
-    hidden = json.loads((pdir / "tests/hidden.json").read_text())
     cross_check(pdir, meta)
     if not errors:
-        reference_suite(pdir, meta, visible, hidden)
+        reference_suites(pdir, meta)
     if not errors:
-        stub_check(pdir, meta, visible, hidden)
+        stub_check(pdir, meta)
     if not errors:
-        brute_on_large(pdir, meta, hidden)
-        degenerate(hidden)
+        brute_on_large(pdir, meta)
     print()
     if errors:
-        print(f"VALIDATION FAILED ({len(errors)} problem(s))")
+        print(f"VALIDATION FAILED ({len(errors)} error(s))")
         sys.exit(1)
     print(f"VALIDATION PASSED ({len(warnings)} warning(s))")
 

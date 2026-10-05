@@ -1,0 +1,15 @@
+{
+  "id": "2026-10-05_billing-ledger-01",
+  "title": "Monthly Invoice Engine",
+  "theme": "billing-ledger",
+  "tier": 2,
+  "levels": 4,
+  "mode": "function",
+  "entry": "compute_bills",
+  "time_limit_s": 3,
+  "compare": "exact",
+  "summary": "Compute monthly bills from subscriptions, unordered mid-month plan changes with per-segment proration, graduated usage tiers, and a deduplicated, partly malformed usage feed.",
+  "skills": ["parsing", "hashing", "event-ordering", "tiered-pricing"],
+  "created": "2026-10-05",
+  "variant_of": null
+}

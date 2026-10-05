@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Run your solution against a problem's tests and log the result.
+"""Run your solution against a problem's tests, level by level, and log progress.
 
 Usage:
-    python runner.py problems/<id>              full suite (visible + hidden), logged to progress.json
-    python runner.py problems/<id> --visible    visible examples only, not logged
-    python runner.py problems/<id> --no-record  full suite, not logged
-    python runner.py problems/<id> --bad "why"  mark the problem as broken; excluded from your stats
+    python runner.py problems/<id>              test up to your current level (cumulative), log it
+    python runner.py problems/<id> --level 2    test levels 1..2 regardless of progress
+    python runner.py problems/<id> --visible    only the visible examples, not logged
+    python runner.py problems/<id> --no-record  don't write progress.json
+    python runner.py problems/<id> --bad "why"  mark the problem as broken (excluded from stats)
 
-Standard library only. Each test runs in its own subprocess so a hang or crash
-in one test can't take down the rest.
+Your "current level" is the first level you haven't passed. Running it also re-runs
+every earlier level, since later changes can break earlier behaviour. Passing all
+tests up to the current level unlocks the next one: open levelN.md then.
+
+Standard library only. Each test runs in its own subprocess, so a hang or crash in
+one test can't take down the rest.
 """
 import argparse
 import importlib.util
@@ -21,36 +26,78 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROGRESS = ROOT / "progress.json"
-SHOW_LIMIT = 300  # chars of any input/output printed on failure
+SHOW_LIMIT = 400
 
 
 # --------------------------------------------------------------------------
-# child mode: import a solution file, call the function on one input, print JSON
+# child: import the solution, execute one test, print JSON
 # --------------------------------------------------------------------------
-def _child(solution_path, function):
+def _load_module(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(Path(path).parent))
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _execute(meta, mod, test_input, problem_dir):
+    mode = meta.get("mode", "function")
+    if mode == "function":
+        fn = getattr(mod, meta["entry"], None)
+        if fn is None:
+            raise LookupError(f"function '{meta['entry']}' not found in solution.py")
+        return fn(*test_input)
+    if mode == "class":
+        cls = getattr(mod, meta["entry"], None)
+        if cls is None:
+            raise LookupError(f"class '{meta['entry']}' not found in solution.py")
+        ops = test_input
+        start = 0
+        if ops and ops[0][0] == "__init__":
+            obj = cls(*ops[0][1:])
+            start = 1
+        else:
+            obj = cls()
+        out = [None] * start
+        for i in range(start, len(ops)):
+            name, *args = ops[i]
+            method = getattr(obj, name, None)
+            if method is None:
+                raise LookupError(f"op #{i}: method '{name}' not found on {meta['entry']}")
+            out.append(method(*args))
+        return out
+    if mode == "custom":
+        harness = _load_module(Path(problem_dir) / "harness.py", "harness")
+        return harness.run(mod, test_input)
+    raise ValueError(f"unknown mode {mode}")
+
+
+def _child(problem_dir, solution_path):
     sys.setrecursionlimit(100000)
     try:
         threading.stack_size(256 * 1024 * 1024)
     except (ValueError, RuntimeError):
         pass
-    payload = json.loads(sys.stdin.read())
+    meta = json.loads((Path(problem_dir) / "meta.json").read_text())
+    test_input = json.loads(sys.stdin.read())
     result = {}
 
     def work():
         try:
-            spec = importlib.util.spec_from_file_location("solution", solution_path)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            fn = getattr(mod, function, None)
-            if fn is None:
-                result["error"] = f"function '{function}' not found in {Path(solution_path).name}"
-                return
+            mod = _load_module(solution_path, "solution")
             t0 = time.perf_counter()
-            out = fn(*payload["args"])
+            out = _execute(meta, mod, test_input, problem_dir)
             result["elapsed"] = time.perf_counter() - t0
             result["out"] = out
         except BaseException as e:  # noqa: BLE001
-            result["error"] = f"{type(e).__name__}: {e}"
+            import traceback
+            tb = traceback.extract_tb(e.__traceback__)
+            where = ""
+            for fr in reversed(tb):
+                if Path(fr.filename).name == Path(solution_path).name:
+                    where = f" (line {fr.lineno})"
+                    break
+            result["error"] = f"{type(e).__name__}: {e}{where}"
 
     t = threading.Thread(target=work)
     t.start()
@@ -65,33 +112,19 @@ def _child(solution_path, function):
 
     try:
         sys.stdout.write(json.dumps(result, default=default))
-    except TypeError as e:
-        sys.stdout.write(json.dumps({"error": f"return value not serializable: {e}"}))
+    except (TypeError, ValueError) as e:
+        sys.stdout.write(json.dumps({"error": f"return value not JSON-serializable: {e}"}))
 
 
 # --------------------------------------------------------------------------
 # comparison
 # --------------------------------------------------------------------------
 def _norm(x):
-    if isinstance(x, tuple):
+    if isinstance(x, (list, tuple)):
         return [_norm(v) for v in x]
-    if isinstance(x, list):
-        return [_norm(v) for v in x]
+    if isinstance(x, dict):
+        return {str(k): _norm(v) for k, v in x.items()}
     return x
-
-
-def equal(a, b, mode="exact"):
-    a, b = _norm(a), _norm(b)
-    if mode == "exact":
-        return a == b
-    if mode == "unordered":
-        try:
-            return sorted(a, key=json.dumps) == sorted(b, key=json.dumps)
-        except TypeError:
-            return False
-    if mode == "float":
-        return _float_eq(a, b)
-    raise ValueError(f"unknown compare mode: {mode}")
 
 
 def _float_eq(a, b, tol=1e-6):
@@ -99,26 +132,48 @@ def _float_eq(a, b, tol=1e-6):
         return abs(a - b) <= tol * max(1.0, abs(b))
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_float_eq(x, y, tol) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_float_eq(a[k], b[k], tol) for k in a)
     return a == b
 
 
+def _one_equal(a, b, mode):
+    if mode == "exact":
+        return a == b
+    if mode == "unordered":
+        if not (isinstance(a, list) and isinstance(b, list)):
+            return a == b
+        return sorted(a, key=json.dumps) == sorted(b, key=json.dumps)
+    if mode == "float":
+        return _float_eq(a, b)
+    raise ValueError(f"unknown compare mode {mode}")
+
+
+def equal(a, b, mode="exact", class_mode=False):
+    a, b = _norm(a), _norm(b)
+    if class_mode:
+        if not (isinstance(a, list) and isinstance(b, list)) or len(a) != len(b):
+            return False
+        return all(_one_equal(x, y, mode) for x, y in zip(a, b))
+    return _one_equal(a, b, mode)
+
+
 # --------------------------------------------------------------------------
-# core: run a list of tests against a solution file
+# core
 # --------------------------------------------------------------------------
-def run_tests(solution_path, function, tests, limit, compare="exact"):
-    """Return one dict per test: status (pass/fail/tle/error), elapsed, got, error."""
+def run_tests(problem_dir, solution_path, meta, tests):
+    """One dict per test: status (pass/fail/tle/error), elapsed, got, error."""
+    limit = meta["time_limit_s"]
+    class_mode = meta.get("mode") == "class"
     results = []
     for test in tests:
         try:
             proc = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--child", str(solution_path), function],
-                input=json.dumps({"args": test["input"]}),
-                capture_output=True,
-                text=True,
-                timeout=limit + 1.5,
+                [sys.executable, str(Path(__file__).resolve()), "--child", str(problem_dir), str(solution_path)],
+                input=json.dumps(test["input"]), capture_output=True, text=True, timeout=limit + 2,
             )
         except subprocess.TimeoutExpired:
-            results.append({"status": "tle", "elapsed": None, "got": None, "error": f"killed after {limit + 1.5:.1f}s"})
+            results.append({"status": "tle", "elapsed": None, "got": None, "error": f"killed after {limit + 2:.0f}s"})
             continue
         try:
             res = json.loads(proc.stdout)
@@ -128,32 +183,27 @@ def run_tests(solution_path, function, tests, limit, compare="exact"):
             continue
         if "error" in res:
             results.append({"status": "error", "elapsed": None, "got": None, "error": res["error"]})
-            continue
-        elapsed = res["elapsed"]
-        if elapsed > limit:
-            results.append({"status": "tle", "elapsed": elapsed, "got": res["out"], "error": f"{elapsed:.2f}s > {limit}s"})
-        elif equal(res["out"], test["expected"], compare):
-            results.append({"status": "pass", "elapsed": elapsed, "got": res["out"], "error": None})
+        elif res["elapsed"] > limit:
+            results.append({"status": "tle", "elapsed": res["elapsed"], "got": res["out"],
+                            "error": f"{res['elapsed']:.2f}s > {limit}s"})
+        elif equal(res["out"], test["expected"], meta.get("compare", "exact"), class_mode):
+            results.append({"status": "pass", "elapsed": res["elapsed"], "got": res["out"], "error": None})
         else:
-            results.append({"status": "fail", "elapsed": elapsed, "got": res["out"], "error": None})
+            results.append({"status": "fail", "elapsed": res["elapsed"], "got": res["out"], "error": None})
     return results
 
 
-def load_problem(problem_dir):
-    pdir = Path(problem_dir).resolve()
-    meta = json.loads((pdir / "meta.json").read_text())
-    visible = json.loads((pdir / "tests" / "visible.json").read_text())
-    hidden = json.loads((pdir / "tests" / "hidden.json").read_text())
-    return pdir, meta, visible, hidden
+def load_level(pdir, level):
+    return json.loads((pdir / "tests" / f"level{level}.json").read_text())
 
 
 # --------------------------------------------------------------------------
-# progress log
+# progress
 # --------------------------------------------------------------------------
 def _load_progress():
     if PROGRESS.exists():
         return json.loads(PROGRESS.read_text())
-    return {"version": 1, "problems": {}}
+    return {"version": 2, "problems": {}}
 
 
 def _save_progress(data):
@@ -162,55 +212,20 @@ def _save_progress(data):
     tmp.replace(PROGRESS)
 
 
-def _now():
-    return int(time.time())
+def _record(data, meta):
+    now = int(time.time())
+    return data["problems"].setdefault(meta["id"], {
+        "id": meta["id"], "theme": meta["theme"], "tier": meta["tier"],
+        "levels_total": meta["levels"], "levels_passed": 0, "attempts": 0,
+        "first_run_ts": now, "last_ts": now, "level_pass_ts": {},
+        "secs_to_full_pass": None, "bad": False,
+    })
 
 
-def record_attempt(meta, passed, total, solved):
-    data = _load_progress()
-    rec = data["problems"].setdefault(
-        meta["id"],
-        {
-            "id": meta["id"],
-            "topic": meta["topic"],
-            "difficulty": meta["difficulty"],
-            "attempts": 0,
-            "best_passed": 0,
-            "total": total,
-            "solved": False,
-            "first_run_ts": _now(),
-            "first_pass_ts": None,
-            "secs_to_first_pass": None,
-            "last_ts": _now(),
-            "bad": False,
-        },
-    )
-    rec["attempts"] += 1
-    rec["total"] = total
-    rec["best_passed"] = max(rec["best_passed"], passed)
-    rec["last_ts"] = _now()
-    if solved and not rec["solved"]:
-        rec["solved"] = True
-        rec["first_pass_ts"] = _now()
-        rec["secs_to_first_pass"] = rec["first_pass_ts"] - rec["first_run_ts"]
-    _save_progress(data)
-    return rec
-
-
-def mark_bad(meta, reason):
-    data = _load_progress()
-    rec = data["problems"].setdefault(
-        meta["id"],
-        {
-            "id": meta["id"], "topic": meta["topic"], "difficulty": meta["difficulty"],
-            "attempts": 0, "best_passed": 0, "total": 0, "solved": False,
-            "first_run_ts": _now(), "first_pass_ts": None, "secs_to_first_pass": None,
-            "last_ts": _now(), "bad": False,
-        },
-    )
-    rec["bad"] = True
-    rec["bad_reason"] = reason
-    _save_progress(data)
+def current_level(meta):
+    rec = _load_progress()["problems"].get(meta["id"])
+    passed = rec["levels_passed"] if rec else 0
+    return min(passed + 1, meta["levels"]), passed
 
 
 # --------------------------------------------------------------------------
@@ -221,29 +236,29 @@ def _short(x):
     return s if len(s) <= SHOW_LIMIT else s[:SHOW_LIMIT] + f"... ({len(s)} chars)"
 
 
-def _tally(results):
-    ok = sum(r["status"] == "pass" for r in results)
-    extra = []
-    for s, label in (("tle", "TLE"), ("error", "errors")):
-        n = sum(r["status"] == s for r in results)
-        if n:
-            extra.append(f"{label}: {n}")
-    return ok, (f"   ({', '.join(extra)})" if extra else "")
-
-
-def _first_failure(tests, results, label):
-    for i, (t, r) in enumerate(zip(tests, results)):
-        if r["status"] == "pass":
-            continue
-        print(f"\nfirst failure: {label} #{i + 1} [{r['status']}]")
-        print(f"  input:    {_short(t['input'])}")
-        if r["status"] == "error" or r["status"] == "tle":
-            print(f"  detail:   {r['error']}")
-        if r["status"] in ("fail", "tle") and r["got"] is not None:
-            print(f"  got:      {_short(r['got'])}")
-        if r["status"] == "fail":
-            print(f"  expected: {_short(t['expected'])}")
+def _show_failure(meta, level, label, idx, test, r):
+    print(f"\nfirst failure: level {level} {label} #{idx + 1} [{r['status']}]")
+    if r["error"]:
+        print(f"  detail:   {r['error']}")
+    if meta.get("mode") == "class" and r["status"] == "fail" and isinstance(r["got"], list):
+        ops, exp, got = test["input"], test["expected"], r["got"]
+        bad = next((i for i in range(min(len(exp), len(got))) if not equal(got[i], exp[i], meta.get("compare", "exact"))),
+                   min(len(exp), len(got)))
+        lo = max(0, bad - 5)
+        print(f"  ops {lo}..{bad} (of {len(ops)}):")
+        for i in range(lo, min(bad + 1, len(ops))):
+            mark = ">>" if i == bad else "  "
+            print(f"   {mark} {i}: {_short(ops[i])} -> {_short(got[i]) if i < len(got) else '<missing>'}")
+        if bad < len(exp):
+            print(f"  expected at op {bad}: {_short(exp[bad])}")
+        else:
+            print(f"  output length {len(got)} != expected {len(exp)}")
         return
+    print(f"  input:    {_short(test['input'])}")
+    if r["status"] in ("fail", "tle") and r["got"] is not None:
+        print(f"  got:      {_short(r['got'])}")
+    if r["status"] == "fail":
+        print(f"  expected: {_short(test['expected'])}")
 
 
 def main():
@@ -253,47 +268,78 @@ def main():
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("problem_dir")
-    ap.add_argument("--visible", action="store_true", help="visible examples only; not logged")
-    ap.add_argument("--no-record", action="store_true", help="don't write to progress.json")
-    ap.add_argument("--bad", metavar="REASON", help="mark this problem as broken and exclude it from stats")
+    ap.add_argument("--level", type=int)
+    ap.add_argument("--visible", action="store_true")
+    ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--bad", metavar="REASON")
     args = ap.parse_args()
 
-    pdir, meta, visible, hidden = load_problem(args.problem_dir)
+    pdir = Path(args.problem_dir).resolve()
+    meta = json.loads((pdir / "meta.json").read_text())
 
     if args.bad:
-        mark_bad(meta, args.bad)
-        print(f"Marked {meta['id']} as bad: {args.bad}\nCommit progress.json so the picker ignores it.")
+        data = _load_progress()
+        rec = _record(data, meta)
+        rec["bad"], rec["bad_reason"] = True, args.bad
+        _save_progress(data)
+        print(f"Marked {meta['id']} as bad. Commit and push progress.json.")
         return
 
-    sol = pdir / "solution.py"
-    limit, compare, fn = meta["time_limit_s"], meta.get("compare", "exact"), meta["function"]
+    cur, passed_before = current_level(meta)
+    target = args.level or cur
+    if not 1 <= target <= meta["levels"]:
+        sys.exit(f"level must be 1..{meta['levels']}")
 
-    vres = run_tests(sol, fn, visible, limit, compare)
-    vok, vextra = _tally(vres)
-    print(f"{meta['title']}  [{meta['topic']}, difficulty {meta['difficulty']}/5]")
-    print(f"visible: {vok}/{len(visible)}{vextra}")
+    print(f"{meta['title']}  [{meta['theme']}, tier {meta['tier']}/5]  testing levels 1..{target} of {meta['levels']}")
+    sol = pdir / "solution.py"
+    first_fail = None
+    all_ok = True
+    for lvl in range(1, target + 1):
+        suite = load_level(pdir, lvl)
+        parts = [("visible", suite["visible"])] + ([] if args.visible else [("hidden", suite["hidden"])])
+        line = []
+        for label, tests in parts:
+            res = run_tests(pdir, sol, meta, tests)
+            ok = sum(r["status"] == "pass" for r in res)
+            extra = [f"{sum(r['status'] == s for r in res)} {s}" for s in ("tle", "error")
+                     if any(r["status"] == s for r in res)]
+            line.append(f"{label} {ok}/{len(tests)}" + (f" ({', '.join(extra)})" if extra else ""))
+            if ok < len(tests):
+                all_ok = False
+                if first_fail is None:
+                    i = next(i for i, r in enumerate(res) if r["status"] != "pass")
+                    first_fail = (lvl, label, i, tests[i], res[i])
+        print(f"  level {lvl}: " + "   ".join(line))
+
+    if first_fail:
+        _show_failure(meta, *first_fail)
 
     if args.visible:
-        _first_failure(visible, vres, "visible")
         return
 
-    hres = run_tests(sol, fn, hidden, limit, compare)
-    hok, hextra = _tally(hres)
-    print(f"hidden:  {hok}/{len(hidden)}{hextra}")
+    if all_ok:
+        print(f"\nLevels 1..{target} pass.")
+    if args.no_record:
+        return
 
-    if vok < len(visible):
-        _first_failure(visible, vres, "visible")
-    else:
-        _first_failure(hidden, hres, "hidden")
+    data = _load_progress()
+    rec = _record(data, meta)
+    rec["attempts"] += 1
+    rec["last_ts"] = int(time.time())
+    if all_ok and target > rec["levels_passed"]:
+        for lvl in range(rec["levels_passed"] + 1, target + 1):
+            rec["level_pass_ts"][str(lvl)] = int(time.time())
+        rec["levels_passed"] = target
+        if target == meta["levels"] and rec["secs_to_full_pass"] is None:
+            rec["secs_to_full_pass"] = int(time.time()) - rec["first_run_ts"]
+    _save_progress(data)
 
-    passed, total = vok + hok, len(visible) + len(hidden)
-    solved = passed == total
-    if solved:
-        print("\nAll tests passed.")
-    if not args.no_record:
-        rec = record_attempt(meta, passed, total, solved)
-        print(f"\nlogged: attempt {rec['attempts']}, best {rec['best_passed']}/{rec['total']}"
-              f"{', solved' if rec['solved'] else ''}.  Commit and push progress.json.")
+    if all_ok and target < meta["levels"] and rec["levels_passed"] >= target:
+        print(f"Level {target + 1} unlocked: open level{target + 1}.md")
+    elif rec["levels_passed"] == meta["levels"]:
+        print("Problem complete.")
+    print(f"logged: attempt {rec['attempts']}, levels passed {rec['levels_passed']}/{meta['levels']}. "
+          f"Commit and push progress.json.")
 
 
 if __name__ == "__main__":

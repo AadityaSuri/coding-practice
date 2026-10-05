@@ -1,76 +1,68 @@
 #!/usr/bin/env python3
-"""Build tests/visible.json and tests/hidden.json for one problem.
+"""Build tests/level<N>.json for every level of one problem.
 
 Usage: python tools/build_tests.py problems/<id>
 
-Inputs come from problems/<id>/_ref/gen_tests.py, expected outputs from
-problems/<id>/_ref/reference.py. Hidden tests = edge cases + small + medium + large
-random cases (each tagged with a "kind"). Seeded from the problem id, so reruns
-produce identical files.
+Inputs come from _ref/gen_tests.py, expected outputs from _ref/reference.py (run
+through the same harness as your solution). Each level file is
+{"visible": [...], "hidden": [...]}, every case {"input", "expected", "kind"}.
+Seeded from the problem id, so reruns produce identical files.
 """
 import copy
-import importlib.util
 import json
 import random
 import sys
 import zlib
 from pathlib import Path
 
-N_SMALL, N_MEDIUM, N_LARGE, MAX_EDGE = 18, 14, 6, 15
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import runner  # noqa: E402
 
-
-def load(path):
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+COUNTS = {"edge": 6, "small": 7, "medium": 4, "large": 2}
 
 
 def main():
     pdir = Path(sys.argv[1]).resolve()
     meta = json.loads((pdir / "meta.json").read_text())
-    ref = load(pdir / "_ref" / "reference.py")
-    gen = load(pdir / "_ref" / "gen_tests.py")
-    solve = getattr(ref, meta["function"])
-    rng = random.Random(zlib.crc32(meta["id"].encode()))
+    ref = runner._load_module(pdir / "_ref" / "reference.py", "reference")
+    gen = runner._load_module(pdir / "_ref" / "gen_tests.py", "gen_tests")
+    counts = {**COUNTS, **meta.get("counts", {})}
+    (pdir / "tests").mkdir(exist_ok=True)
+    summary = []
 
-    def case(args, kind):
-        assert gen.valid(list(args)), f"gen_tests produced an input violating the constraints ({kind}): {json.dumps(args)[:200]}"
-        return {"input": copy.deepcopy(list(args)), "expected": solve(*copy.deepcopy(list(args))), "kind": kind}
+    for level in range(1, meta["levels"] + 1):
+        rng = random.Random(zlib.crc32(f"{meta['id']}/{level}".encode()))
 
-    visible = [case(a, "visible") for a in gen.visible()]
+        def case(inp, kind, level=level):
+            assert gen.valid(copy.deepcopy(inp), level), \
+                f"level {level} {kind}: generated input violates valid(): {json.dumps(inp)[:200]}"
+            expected = runner._execute(meta, ref, copy.deepcopy(inp), pdir)
+            return {"input": inp, "expected": json.loads(json.dumps(expected)), "kind": kind}
 
-    seen = {json.dumps(c["input"]) for c in visible}
-    hidden = []
+        visible = [case(i, "visible") for i in gen.visible(level)]
+        seen = {json.dumps(c["input"], sort_keys=True) for c in visible}
+        hidden = []
 
-    def add(args, kind):
-        key = json.dumps(args)
-        if kind != "large" and key in seen:
-            return
-        seen.add(key)
-        hidden.append(case(args, kind))
+        def add(inp, kind):
+            key = json.dumps(inp, sort_keys=True)
+            if key in seen:
+                return
+            seen.add(key)
+            hidden.append(case(inp, kind))
 
-    for a in list(gen.edge())[:MAX_EDGE]:
-        add(a, "edge")
-    for _ in range(N_SMALL):
-        add(gen.small(rng), "small")
-    for _ in range(N_MEDIUM):
-        add(gen.medium(rng), "medium")
-    for _ in range(N_LARGE):
-        add(gen.large(rng), "large")
+        for inp in list(gen.edge(level))[:counts["edge"]]:
+            add(inp, "edge")
+        for kind in ("small", "medium", "large"):
+            for _ in range(counts[kind]):
+                add(getattr(gen, kind)(rng, level), kind)
 
-    tests = pdir / "tests"
-    tests.mkdir(exist_ok=True)
-    (tests / "visible.json").write_text(json.dumps(visible, separators=(",", ":")))
-    (tests / "hidden.json").write_text(json.dumps(hidden, separators=(",", ":")))
+        path = pdir / "tests" / f"level{level}.json"
+        path.write_text(json.dumps({"visible": visible, "hidden": hidden}, separators=(",", ":")))
+        summary.append(f"level {level}: visible={len(visible)} hidden={len(hidden)} "
+                       f"({path.stat().st_size / 1e6:.2f}MB)")
 
-    meta["tests"] = {"visible": len(visible), "hidden": len(hidden)}
-    (pdir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-    size = (tests / "hidden.json").stat().st_size
-    kinds = {}
-    for c in hidden:
-        kinds[c["kind"]] = kinds.get(c["kind"], 0) + 1
-    print(f"visible={len(visible)} hidden={len(hidden)} {kinds} hidden.json={size / 1e6:.2f}MB")
+    print("\n".join(summary))
 
 
 if __name__ == "__main__":

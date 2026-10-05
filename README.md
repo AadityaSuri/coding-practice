@@ -1,29 +1,26 @@
 # coding-practice
 
-A new coding problem with an executable test suite on a schedule (Mon/Wed/Fri/Sun, 1pm Pacific). Topic and difficulty come from your history in `progress.json`; each problem is written from scratch.
+Systems-flavoured, multi-level coding problems (billing engines, KV stores, log processors, schedulers...) generated on a schedule: Mon/Wed/Fri/Sun, 1pm Pacific. Each problem has 3-5 levels that extend the same code, like a progressive interview round. Theme and difficulty come from your history in `progress.json`; every problem is written from scratch.
 
 ## Solving a problem
 
 ```
 git pull
-cd problems/<id>
-# read problem.md, then edit solution.py
-cd ../..
-python runner.py problems/<id> --visible     # quick check, not logged
-python runner.py problems/<id>               # full suite, logged
-git add progress.json && git commit -m "progress" && git push
+# read problems/<id>/level1.md, edit problems/<id>/solution.py
+python runner.py problems/<id> --visible     # quick check on examples, not logged
+python runner.py problems/<id>               # full tests for your current level, logged
+# when it says "Level 2 unlocked", open level2.md and keep going
+git add progress.json && git commit -m progress && git push
 ```
 
-The full run prints visible and hidden pass counts, timeouts, and the first failing case. Every full run counts as an attempt. Pushing `progress.json` is what makes the next problem respond to your results.
+The runner tests your current level plus every earlier level (later changes can break earlier behaviour), prints per-level pass counts, and shows the first failing case. Pushing `progress.json` is what makes the next problem respond to your results.
 
-If a problem is broken (ambiguous statement, wrong expected output): `python runner.py problems/<id> --bad "reason"`, then push `progress.json`. It is excluded from your stats.
+- `--level N` runs levels 1..N regardless of progress.
+- `--bad "reason"` marks a broken problem; it is excluded from your stats.
+- Don't open `tests/` or `_ref/` until you're done.
 
-Don't open `tests/hidden.json` or `_ref/` before you've solved it.
+## Difficulty and selection
 
-## How the next problem is chosen
+Difficulty is a global tier from 1 to 5, starting at 1. After a randomized gap of 3-5 problems, it steps up if you passed at least 60% of levels over that stretch; two weak problems in a row step it down. About 1 in 10 problems is a stretch one tier up, and problems you struggled with come back as variants after a week. `python pick_next.py --explain` shows the current state; the policy is documented at the top of `pick_next.py`. Generation rules are in `CONVENTIONS.md`.
 
-`python pick_next.py --explain` shows the spec and per-topic weights. The policy and its constants are documented at the top of `pick_next.py`. Generation rules for the scheduled run are in `CONVENTIONS.md`.
-
-## Checking a generated problem
-
-`python tools/validate.py problems/<id>` re-runs the checks the scheduled run uses: reference vs brute force on thousands of small inputs, reference passes the full suite within a quarter of the time limit, and the starter stub fails.
+`python tools/validate.py problems/<id>` re-runs the generator's checks: reference vs an independent brute-force implementation on thousands of small inputs per level, reference passes everything well inside the time limit, starter stub fails.

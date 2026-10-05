@@ -1,73 +1,102 @@
 # Conventions for generated problems
 
-The scheduled run reads this file and follows it. Edit it to change how problems are generated.
+The scheduled run reads this file and follows it exactly. Edit it to change how problems are generated.
+
+## What these problems are
+
+Practical, systems-flavoured coding problems in the style of progressive interview rounds (Stripe, OpenAI, Anthropic, Databricks, Baseten): you build a small piece of a real system — a billing engine, a KV store, a log aggregator, a scheduler — and each **level** adds requirements to the same code. They are not LeetCode puzzles:
+
+- The difficulty comes from modelling state correctly, handling edge cases in a precise spec, and choosing the right everyday data structure (hash maps, heaps, sorted lists + bisect, deques, intervals, tries, graphs, prefix sums). Never an obscure algorithm.
+- Most problems take **raw text** (log lines, CSV rows, command strings, headers) that has to be parsed.
+- The scenario must be concrete and plausible. Names, fields and units read like a real system.
+- Original wording and scenario. Don't copy statements from LeetCode, HackerRank or leaked interview questions; the underlying idea may be familiar.
 
 ## Scheduled run procedure
 
 1. Sync: `git pull --rebase origin main`.
-2. Get the spec: `python pick_next.py --explain`. Use its topic, difficulty and `variant_of` exactly as printed. Do not substitute your own.
-3. Avoid repeats: list every `problems/*/meta.json` title and summary. The new problem must be a different idea from all of them. For a variant, read the original's `problem.md` (never its `_ref/`) and write a new problem on the same underlying idea with a different surface and parameters, not a rewording.
-4. Create `problems/YYYY-MM-DD_<topic>-NN/` (date in America/Vancouver; NN is 01 for the first of the day, 02 for the next, ...). The folder name is the problem `id`.
+2. Spec: `python pick_next.py --explain`. Use its `theme`, `tier` and `variant_of` exactly as printed.
+3. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different core mechanism from all of them. Prefer core skills not in `avoid_skills`. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
+4. Create `problems/YYYY-MM-DD_<theme>-NN/` (date in America/Vancouver, NN = 01, 02, ... for that day). The folder name is the `id`.
 5. Write the files described below.
 6. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
-7. If validation fails, fix the cause and rerun both commands. Decide who is right using the statement; if the statement is ambiguous, fix the statement. Up to 4 attempts in total. If it still fails, delete the folder, push nothing, and end with a failure summary containing the validator output.
-8. Commit only `problems/<id>/` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`. If the push fails, say so at the top of the summary.
-9. Do not touch `progress.json` (your runner writes it) and do not edit existing problems.
-10. Final reply (it becomes the notification): title, topic, difficulty/5, folder name, whether it is a variant, validation result. No hints, no solution.
+7. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing, and end with a failure summary containing the validator output.
+8. Commit only `problems/<id>/` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
+9. Never modify `progress.json`, the tooling, or existing problems.
+10. Final reply (it becomes the notification): title, theme, tier, number of levels, folder, one-sentence scenario, validation result. No hints.
 
-## What a good problem looks like
+## Tiers
 
-- Original. Do not copy statements from LeetCode, HackerRank, Codeforces or similar. The underlying idea may be classic; the scenario, wording and parameters must be your own.
-- Python 3, standard library only. One function, named in `meta.function`, with type hints in the stub and statement.
-- Arguments and return value are JSON types only: int, float, str, bool, null, list, dict with string keys. Trees are level-order lists with `null`; graphs are edge lists or adjacency lists; linked lists are plain arrays. No custom classes. No mutation of arguments as the output.
-- Exactly one correct output per input. State tie-breaks (e.g. "return the lexicographically smallest"). If the answer is a collection whose order doesn't matter, set `compare` to `unordered`. Use `float` only when unavoidable.
-- Don't name the technique or hint the algorithm in the statement.
-- Difficulty guide: 1 = one simple idea, obvious approach; 2 = easy to easy-medium; 3 = typical medium, needs one key insight; 4 = medium-hard, combines ideas or has tricky edge cases; 5 = hard.
-- Constraints must separate good from slow solutions. Pick the large-test size so the intended solution runs in at most a quarter of `time_limit_s` in CPython while the naive approach clearly exceeds it. Usual range: n between 1e4 and 2e5, `time_limit_s` between 1 and 5 (default 2).
+| tier | levels | what it feels like | scale |
+|---|---|---|---|
+| 1 | 3 | parse + bookkeeping with dicts/lists; each level is one clear new rule; clean input | ≤ 10^4 records, efficiency irrelevant |
+| 2 | 3-4 | one level needs a deliberate data-structure choice (heap, sorted list, deque); input has mild mess (whitespace, malformed lines to skip) | ≤ 5·10^4 |
+| 3 | 4 | state over time (TTL, windows, versions, rollback, out-of-order events); last level needs an efficient approach | ≤ 10^5 ops |
+| 4 | 4 | interacting features (transactions + TTL, proration + tiers + refunds), subtle spec edge cases | ≤ 2·10^5 ops |
+| 5 | 4-5 | persistence/replay + crash recovery, deterministic concurrency simulation, oracle with a query budget, or several interacting subsystems | ≤ 2·10^5 ops |
 
-## Files in a problem folder
+Each level should take roughly 10-25 minutes. Level 1 should always be approachable.
+
+## Level design
+
+- Every level extends the previous one; the final code handles all levels. **Backward compatible**: inputs from level k must produce the same output under the final spec. New behaviour comes from new commands, new record types, new optional fields or new methods — never from changing what an old input means.
+- Each `levelN.md` describes only what that level adds (plus anything it clarifies), with 1-3 worked examples. `level1.md` also has the scenario, the full input format for level 1, and the signature. Later level files are not opened until the earlier level passes, so level 1 must not hint at what comes later.
+- Spec precision is the point. Pin down: ordering and tie-breaks, rounding (money is integer cents; state the rounding rule), inclusive/exclusive boundaries, what happens to unknown IDs or malformed input (or guarantee it can't happen), output order, and duplicate handling. If the input can be unsorted, say so.
+- Errors are return values (e.g. `"ERROR"`, `null`, `false`), never exceptions.
+
+## Interface modes (`meta.mode`)
+
+- `function`: one function `entry(*args)`. Test input is the args list. Use a single signature for all levels (later levels may just use parts of the input earlier levels leave empty).
+- `class`: a class `entry`; test input is a list of operations `[["method", arg1, ...], ...]`, optionally starting with `["__init__", ...]`. The output is the list of every op's return value (`None` for void). `solution.py` contains only the level-1 methods; each `levelN.md` gives the signatures of the methods it adds. Use this for stores, caches, schedulers, limiters.
+- `custom`: `harness.py` in the problem folder defines `run(solution_module, test_input) -> output`. Use for oracle/black-box problems (the harness builds the oracle from hidden data, counts calls, and returns e.g. `{"answer": ..., "within_budget": true}`) or for invariant checks. It must be deterministic. Don't use real threads or wall-clock time in any mode: model time and interleavings as explicit inputs.
+
+Arguments and outputs are JSON types only. Dict keys are strings.
+
+## Files
 
 ```
-problem.md          title, statement, signature, constraints, 2-3 examples (with explanations)
-solution.py         stub: imports, the function with type hints and a docstring, body `pass`
+level1.md ... levelN.md   scenario + level specs, examples
+solution.py               stub: imports, signature(s) with type hints and docstrings, bodies `pass`
 meta.json
-tests/visible.json  written by build_tests.py (the examples)
-tests/hidden.json   written by build_tests.py
-_ref/reference.py   intended efficient solution (same function name)
-_ref/brute.py       obviously-correct slow solution, written independently (same function name)
-_ref/gen_tests.py   input generators
+tests/levelN.json         written by build_tests.py
+_ref/reference.py         clean intended solution covering all levels
+_ref/brute.py             independent naive implementation of the same spec (simulate the most literal way)
+_ref/gen_tests.py         generators
+harness.py                only for mode=custom
 ```
 
 `meta.json`:
 
 ```json
 {
-  "id": "2026-10-05_sliding-window-01",
-  "title": "Longest Calm Stretch",
-  "topic": "sliding-window",
-  "difficulty": 3,
-  "function": "longest_calm_stretch",
-  "time_limit_s": 2,
+  "id": "2026-10-05_billing-ledger-01",
+  "title": "Monthly Invoice Engine",
+  "theme": "billing-ledger",
+  "tier": 2,
+  "levels": 4,
+  "mode": "function",
+  "entry": "compute_bills",
+  "time_limit_s": 3,
   "compare": "exact",
-  "summary": "One line describing the idea, not the solution.",
+  "summary": "One line describing the scenario, not the solution.",
+  "skills": ["parsing", "hashing", "intervals"],
   "created": "2026-10-05",
   "variant_of": null
 }
 ```
 
-`topic` must be one of `TOPICS` in `pick_next.py`. `tests` counts are added by `build_tests.py`.
+`theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short tags for the core mechanisms used.
 
-`problem.md` must contain at least two sections starting with "Example". Keep the statement tight: what to compute, input format, output format, constraints, examples.
+`_ref/brute.py` is written from the statement, not from the reference: replay day by day, rescan all history, recompute everything per query. It may not import the reference. It only has to be fast on `small` inputs.
 
-`_ref/brute.py` is written from the definition in the statement (enumerate, simulate, try everything). Do not derive it from the reference and do not import from it. It only has to handle `small` inputs quickly.
+`_ref/gen_tests.py` defines, each taking the level number:
 
-`_ref/gen_tests.py` defines:
+- `valid(inp, level) -> bool`: checks every guarantee the statement makes for that level. Every generated input is asserted against it.
+- `visible(level)`: exactly the examples shown in `levelN.md`.
+- `edge(level)`: up to 6 edge cases for features introduced at that level.
+- `small(rng, level)`: tiny, high-variety inputs with lots of collisions and boundary values (brute must run in milliseconds). Should exercise every feature up to `level`, especially that level's.
+- `medium(rng, level)`: hundreds to a few thousand records.
+- `large(rng, level)`: near the tier's scale limit; keep each level's test file under ~4MB.
 
-- `valid(args) -> bool`: encodes every constraint in the statement. Every generated input is asserted against it.
-- `visible() -> list of args lists`: exactly the examples in `problem.md`.
-- `edge() -> list of args lists`: minimum sizes, maximum values, degenerate structures, duplicates, negatives where allowed (at most 15).
-- `small(rng) -> args list`: sized so brute finishes in milliseconds; high variety, plenty of collisions and boundary values.
-- `medium(rng) -> args list`: roughly 100 to 2000 elements.
-- `large(rng) -> args list`: at the maximum constraints; vary the shape across calls (random, sorted, reverse sorted, all equal, worst case for the naive approach). Keep the six large cases under about 6MB total in JSON.
+`rng` is a `random.Random`. Inputs for level k use only features introduced at levels ≤ k.
 
-`rng` is a `random.Random`. An "args list" is the list of positional arguments, e.g. `[[1, 2, 3], 5]`.
+`time_limit_s`: the reference must run each test in ≤ a quarter of it in CPython. Usually 2-4.
