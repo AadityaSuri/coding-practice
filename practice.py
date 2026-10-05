@@ -1280,6 +1280,8 @@ class PracticeApp(App):
         self.theme = theme if theme in self.available_themes else DEFAULT_THEME
         apply_palette(self)
         self.push_screen(HomeScreen())
+        if load_settings().get("pull_on_start", True):
+            self.git_pull(startup=True)
 
     def watch_theme(self, theme):
         apply_palette(self)
@@ -1289,29 +1291,31 @@ class PracticeApp(App):
                 screen.refresh_theme()
 
     @work(thread=True, exclusive=True, group="git")
-    def git_pull(self):
-        self.call_from_thread(self.notify, "Pulling...")
-        code, out = git("pull", "--rebase", "--autostash", "origin", "main")
-        self.call_from_thread(self.git_done, "git pull", code, out)
+    def git_pull(self, startup=False):
+        if not startup:
+            self.call_from_thread(self.notify, "Pulling...")
+        ok, out = autosync.with_lock(autosync.pull)
+        if startup:
+            self.call_from_thread(self.startup_pull_done, ok, out)
+        else:
+            self.call_from_thread(self.git_done, "git pull", 0 if ok else 1, out)
+
+    def startup_pull_done(self, ok, out):
+        if not ok:
+            self.notify("Couldn't pull the latest problems (offline?). Press g on the home screen to retry.",
+                        severity="warning", timeout=6)
+        elif "Already up to date" not in out and "is up to date" not in out:
+            self.notify("Pulled the latest from GitHub.", timeout=4)
+        for screen in self.screen_stack:
+            if isinstance(screen, HomeScreen):
+                screen.action_refresh()
 
     @work(thread=True, exclusive=True, group="git")
     def git_push(self):
         self.call_from_thread(self.notify, "Committing and pushing...")
-        lines = []
-        code, out = git("add", "-A", "problems", "progress.json")
-        lines.append(out)
-        staged, _ = git("diff", "--cached", "--quiet")
-        if staged != 0:
-            code, out = git("commit", "-m", f"practice: progress {datetime.date.today():%Y-%m-%d}")
-            lines.append(out)
-        else:
-            lines.append("nothing new to commit")
-        code, out = git("pull", "--rebase", "--autostash", "origin", "main")
-        lines.append(out)
-        if code == 0:
-            code, out = git("push", "origin", "main")
-            lines.append(out)
-        self.call_from_thread(self.git_done, "git push", code, "\n".join(x for x in lines if x))
+        ok, msg = autosync.with_lock(lambda: autosync.sync_once(["problems"]))
+        autosync.log(ok, msg)
+        self.call_from_thread(self.git_done, "git push", 0 if ok else 1, msg)
 
     def git_done(self, what, code, out):
         if code == 0:

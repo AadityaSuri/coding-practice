@@ -99,6 +99,35 @@ def acquire():
         return False
 
 
+def release():
+    try:
+        LOCK.unlink()
+    except OSError:
+        pass
+
+
+def with_lock(fn, wait=30):
+    """Run fn() holding the sync lock (waits for a running sync). Returns (ok, msg)."""
+    deadline = time.time() + wait
+    while not acquire():
+        if time.time() > deadline:
+            return False, "another sync is still running; try again shortly"
+        time.sleep(0.5)
+    try:
+        return fn()
+    finally:
+        release()
+
+
+def pull():
+    """git pull --rebase; on failure abort the rebase so the repo is never left mid-rebase."""
+    code, out = git("pull", "--rebase", "--autostash", "origin", "main")
+    if code:
+        git("rebase", "--abort")
+        return False, f"pull failed (rebase aborted): {out}"
+    return True, out
+
+
 def sync_once(paths):
     targets = ["progress.json"] + [p for p in paths if (ROOT / p).exists()]
     code, out = git("add", "-A", "--", *targets)
@@ -155,10 +184,7 @@ def main():
             except OSError:
                 break
     finally:
-        try:
-            LOCK.unlink()
-        except OSError:
-            pass
+        release()
 
 
 if __name__ == "__main__":

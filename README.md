@@ -11,6 +11,8 @@ python practice.py
 
 Everything except editing happens here; `solution.py` opens in VS Code, where this repo's `.vscode/settings.json` turns off completions, snippets, parameter hints and Copilot (syntax highlighting and error squiggles stay). Open the repo folder in VS Code for those settings to apply; `e` does that for you. If the `code` command isn't on your PATH, run "Shell Command: Install 'code' command in PATH" from VS Code's command palette.
 
+On launch the TUI runs `git pull` in the background (it shares a lock with auto-push, and a failed rebase is aborted), then refreshes the problem list; `g` pulls again. Turn it off with `{"pull_on_start": false}` in `.tui_settings.json`.
+
 Theme: `ctrl+p` → "Change theme" previews and switches between Textual's built-in themes (Tokyo Night by default; Catppuccin, Nord, Gruvbox, Rosé Pine, Flexoki, Dracula, Solarized, light variants...). Your choice is saved locally in `.tui_settings.json`.
 
 Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. `enter` open · `f` filter (all / in progress / solved / new) · `g` git pull · `p` commit + push your work · `q` quit.
