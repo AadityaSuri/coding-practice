@@ -43,13 +43,15 @@ Problem screen:
 | `d` | in Snapshots: toggle full code / diff against the previous level |
 | `b` | report a problem with the problem: describe it, and Claude Code (Opus 5.5) investigates in a sandbox copy. A validated fix to the spec/tests is applied (your solution and progress are untouched), "not a bug" comes with an explanation, and if it can't be fixed you can mark the problem bad instead. Logged in `REPAIRS.md` |
 | `D` | Doctor: checks git and GitHub access, auto-push, Claude Code login, VS Code, data files and the schedule, with a fix for anything broken (also on the home screen) |
-| `\|` | split the current tab off into a pane on the right (the level tabs move together). In a split, `\|` on a tab moves it to the other pane; when a pane runs out of tabs the split closes |
-| `_` | the same, but the new pane goes below (a horizontal split) |
-| `tab` / `shift+tab` | cycle between the panes (with one pane, tab moves focus as usual; in the REPL it indents) |
-| `=` | join the panes back into one |
+| `\|` | tmux-style split: the current pane splits side by side and the current tab moves into the new pane on the right (the level tabs move together). Any pane can be split again, in either direction, nesting as deep as you like |
+| `_` | the same, top/bottom: the current tab moves into a new pane below |
+| `tab` / `shift+tab` | next / previous pane, in reading order (with one pane, tab moves focus as usual; in the REPL it indents) |
+| `m` | move the current tab to the next pane; a pane left without tabs closes |
+| `X` | close the current pane (its tabs go to the next pane) |
+| `=` | join all panes back into one |
 | `shift+←` / `shift+→` | move the current tab left / right within its pane |
-| `<` / `>` | shrink / grow the first pane (left or top); or drag the divider between the panes with the mouse |
-| `M` | maximize the current pane (hides the other pane and the status bar); `M` again restores, `tab` swaps which pane is maximized |
+| `<` / `>` | shrink / grow the current pane within its split; or drag any divider with the mouse |
+| `M` | zoom the current pane to the full screen (hides the other panes and the status bar); `M` again restores, `tab` zooms the next pane |
 | `←` / `→` (or `[` / `]`) | previous / next tab in the current pane, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
@@ -57,7 +59,7 @@ The key bar at the bottom groups the keys (run, debug, help, view, other) and wr
 
 When a test fails, Run shows that test's own `print()` output (up to 60 lines; also when it timed out or crashed), and the traceback frames inside your code.
 
-There's one pane by default. The layout (which tabs are split off, side or below, their order, the divider position) is saved in `.tui_settings.json` and applies to every problem.
+There's one pane by default. The pane layout (the split tree, which tabs are in which pane, their order and the divider positions) is saved in `.tui_settings.json` and applies to every problem.
 
 Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, REPL, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 

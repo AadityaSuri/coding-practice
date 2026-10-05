@@ -43,6 +43,7 @@ import doctor
 import hint
 import interview
 import repair
+import panes
 import pick_next
 import repl
 import runner
@@ -128,20 +129,15 @@ FONT = {  # 3-row block font for the banner
 }
 
 
-LAYOUT_VERSION = 2
+LAYOUT_VERSION = 3
 
 
 def load_layout(width=120):
-    """Saved pane layout. One pane by default; | or _ splits off the current tab (vertical / horizontal)."""
+    """Saved pane tree (see panes.py). One pane by default; | and _ split panes, tmux-style."""
     lay = load_settings().get("layout") or {}
-    if lay.get("v") != LAYOUT_VERSION:       # layouts saved by the old split view (on by default) are dropped
+    if lay.get("v") != LAYOUT_VERSION:       # layouts from older split views are dropped
         lay = {}
-    return {"v": LAYOUT_VERSION,
-            "split": bool(lay.get("split", False) and lay.get("right")),
-            "orient": lay.get("orient", "v") if lay.get("orient") in ("v", "h") else "v",
-            "left_pct": lay.get("left_pct", 55),
-            "left": list(lay.get("left", [])),
-            "right": list(lay.get("right", []))}
+    return {"v": LAYOUT_VERSION, "tree": lay.get("tree")}
 
 
 def _hex(c):
@@ -732,7 +728,7 @@ class SnapBox(Horizontal):
 
 
 class Divider(Static):
-    """Draggable splitter between the two tab panes (vertical or horizontal)."""
+    """Draggable splitter between two children of a split (│ beside, ━ below)."""
     ALLOW_SELECT = False
     DEFAULT_CSS = """
     Divider { width: 1; height: 1fr; background: $panel; color: $text-muted; }
@@ -740,10 +736,10 @@ class Divider(Static):
     Divider:hover, Divider.-dragging { background: $primary; color: $background; }
     """
 
-    def __init__(self, horizontal=False, **kw):
-        super().__init__(**kw)
+    def __init__(self, split_path, index, horizontal=False, **kw):
+        super().__init__(classes="-h" if horizontal else "", **kw)
+        self.split_path, self.index = split_path, index
         self.dragging = False
-        self.set_class(horizontal, "-h")
 
     def render(self):
         if self.has_class("-h"):
@@ -761,17 +757,17 @@ class Divider(Static):
             return
         region = self.parent.region
         if self.has_class("-h"):
-            if region.height:
-                self.screen.set_split(100 * (event.screen_y - region.y) / region.height, save=False)
-        elif region.width:
-            self.screen.set_split(100 * (event.screen_x - region.x) / region.width, save=False)
+            frac = (event.screen_y - region.y) / max(1, region.height)
+        else:
+            frac = (event.screen_x - region.x) / max(1, region.width)
+        self.screen.drag_boundary(self.split_path, self.index, frac)
 
     def on_mouse_up(self, event):
         if self.dragging:
             self.dragging = False
             self.remove_class("-dragging")
             self.release_mouse()
-            self.screen.set_split(self.screen.pane_layout["left_pct"], save=True)
+            self.screen.save_tree(self.screen.pane_tree)
 
 
 class ConfirmModal(ModalScreen):
@@ -1126,16 +1122,18 @@ class ProblemScreen(Screen):
         Binding("question_mark", "help", "All keys"),
         Binding("E", "jump_error", "Jump to error"),
         Binding("r", "focus_repl", "REPL"),
-        Binding("vertical_line", "split_v", "Split the current tab off to the side (in a split: move it across)"),
-        Binding("underscore", "split_h", "Split the current tab off below (in a split: move it across)"),
+        Binding("vertical_line", "split_v", "Split the current pane side by side (current tab moves right)"),
+        Binding("underscore", "split_h", "Split the current pane top/bottom (current tab moves down)"),
         Binding("tab", "next_pane", "Next pane"),
         Binding("shift+tab", "prev_pane", "Previous pane", show=False),
-        Binding("equals_sign", "join", "Join panes (unsplit)"),
+        Binding("m", "move_tab", "Move the current tab to the next pane"),
+        Binding("X", "close_pane", "Close pane (its tabs go to the next pane)"),
+        Binding("equals_sign", "join", "Join all panes into one"),
         Binding("M", "maximize", "Maximize pane"),
         Binding("shift+left", "reorder(-1)", "Move tab left", show=False, priority=True),
         Binding("shift+right", "reorder(1)", "Move tab right", show=False, priority=True),
-        Binding("less_than_sign", "resize(-5)", "Narrow left pane", show=False),
-        Binding("greater_than_sign", "resize(5)", "Widen left pane", show=False),
+        Binding("less_than_sign", "resize(-5)", "Shrink the current pane", show=False),
+        Binding("greater_than_sign", "resize(5)", "Grow the current pane", show=False),
         Binding("n", "next_example", "Load example (Custom tab)", show=False),
         Binding("d", "toggle_diff", "Snapshot diff (Snapshots tab)", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
@@ -1156,8 +1154,8 @@ class ProblemScreen(Screen):
         ("debug", [("jump_error", "error"), ("focus_repl", "repl"), ("goto_custom", "custom"), ("profile", "profile"),
                    ("coverage", "coverage")]),
         ("help", [("hint", "hint"), ("ask", "ask"), ("interview", "interview")]),
-        ("view", [("split_v", "split right"), ("split_h", "split down"), ("next_pane", "next pane"),
-                  ("join", "join"), ("maximize", "max")]),
+        ("pane", [("split_v", "split right"), ("split_h", "split down"), ("next_pane", "next"),
+                  ("move_tab", "move tab"), ("close_pane", "close"), ("join", "join all"), ("maximize", "zoom")]),
         ("", [("edit", "edit"), ("notes", "notes"), ("timer", "timer"), ("push", "push"), ("rate", "rate"),
               ("redo", "redo"), ("report", "report"), ("app.doctor", "doctor"), ("help", "keys")]),
     ]
@@ -1178,8 +1176,10 @@ class ProblemScreen(Screen):
         self.visible_status = {}   # level -> [status of each visible example] from the last run
         self.pane_layout = load_layout(self.app.size.width)
         self.logs = {"run": [], "perf": [], "custom": [], "repl": []}   # replayed when panes are rebuilt
-        self.active = {}           # side -> active pane id
-        self.focus_side = "left"
+        self.active = {}           # pane (leaf) id -> its active tab
+        self.focus_pane = 0        # leaf id of the pane in use
+        self.pane_tree = panes.single([])
+        self.node_widgets = {}     # tree path -> widget
         self.custom_text = None
         self.error_at = None       # {"line", "source"}: where the last run's error was raised in solution.py
         self.pane_maxed = False
@@ -1209,21 +1209,6 @@ class ProblemScreen(Screen):
             ids.append("review")
         return ids
 
-    def sides(self):
-        """(first pane ids, second pane ids) after applying the saved layout to the panes that exist."""
-        avail = self.available()
-        left = [x for x in self.pane_layout["left"] if x in avail]
-        right = [x for x in self.pane_layout["right"] if x in avail and x not in left]
-        for x in avail:                       # panes the layout doesn't mention join the first pane, in order
-            if x not in left and x not in right:
-                pos = next((k for k, y in enumerate(left) if avail.index(y) > avail.index(x)), len(left))
-                left.insert(pos, x)
-        if not self.pane_layout["split"] or not right:
-            return left + right, []
-        if not left:
-            left, right = right[:1], right[1:]
-        return left, right
-
     def expand(self, ids):
         out = []
         for x in ids:
@@ -1233,18 +1218,44 @@ class ProblemScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield StatusBar(id="status")
-        left, right = self.sides()
-        horizontal = self.pane_layout["orient"] == "h"
-        with Container(id="split", classes="-h" if horizontal else ""):
-            with TabbedContent(id="tabs-left", classes="side"):
-                for pid in self.expand(left):
-                    yield self.build_pane(pid)
-            if right:
-                yield Divider(horizontal=horizontal, id="divider")
-                with TabbedContent(id="tabs-right", classes="side"):
-                    for pid in self.expand(right):
-                        yield self.build_pane(pid)
+        self.pane_tree = panes.normalize(self.pane_layout.get("tree"), self.available())
+        if panes.find_leaf(self.pane_tree, self.focus_pane) is None:
+            self.focus_pane = panes.leaves(self.pane_tree)[0][1]["id"]
+        self.node_widgets = {}
+        with Container(id="panes"):
+            yield from self.compose_node(self.pane_tree, ())
         yield KeyBar(hide=() if self.meta.get("clarify") else ("ask",), id="keybar")
+
+    def compose_node(self, node, path):
+        if panes.is_leaf(node):
+            tc = TabbedContent(id=f"pane-{node['id']}", classes="side")
+            self.node_widgets[path] = tc
+            with tc:
+                for pid in self.expand(node["tabs"]):
+                    yield self.build_pane(pid)
+            return
+        box = Container(classes=f"split -{node['dir']}")
+        self.node_widgets[path] = box
+        with box:
+            for i, child in enumerate(node["children"]):
+                if i:
+                    yield Divider(path, i, horizontal=node["dir"] == "col")
+                yield from self.compose_node(child, path + (i,))
+
+    def apply_sizes(self):
+        """Size every split's children from the tree's weights (fr units), without rebuilding."""
+        def walk(node, path):
+            if panes.is_leaf(node):
+                return
+            for i, (child, size) in enumerate(zip(node["children"], node["sizes"])):
+                w = self.node_widgets.get(path + (i,))
+                if w is not None:
+                    if node["dir"] == "row":
+                        w.styles.width, w.styles.height = f"{max(size, 0.1):.2f}fr", "1fr"
+                    else:
+                        w.styles.width, w.styles.height = "1fr", f"{max(size, 0.1):.2f}fr"
+                walk(child, path + (i,))
+        walk(self.pane_tree, ())
 
     def build_pane(self, pid):
         if pid.startswith("level-"):
@@ -1300,12 +1311,12 @@ class ProblemScreen(Screen):
             return TabPane("Review", VerticalScroll(Markdown(self.read("REVIEW.md"))), id="review")
         raise KeyError(pid)
 
-    # ---- tab helpers (two panes)
+    # ---- tab helpers (panes)
     def tabbeds(self):
         return list(self.query("TabbedContent.side"))
 
-    def side_name(self, tc):
-        return "right" if tc.id == "tabs-right" else "left"
+    def leaf_id(self, tc):
+        return int(tc.id.split("-", 1)[1])
 
     def tabbed_of(self, pid):
         for tc in self.tabbeds():
@@ -1320,8 +1331,8 @@ class ProblemScreen(Screen):
             if isinstance(node, TabbedContent) and "side" in node.classes:
                 return node
             node = node.parent
-        tcs = {self.side_name(tc): tc for tc in self.tabbeds()}
-        return tcs.get(self.focus_side) or tcs.get("left")
+        tcs = {self.leaf_id(tc): tc for tc in self.tabbeds()}
+        return tcs.get(self.focus_pane) or (self.tabbeds() or [None])[0]
 
     def show_tab(self, pid, focus=True):
         tc = self.tabbed_of(pid)
@@ -1330,7 +1341,9 @@ class ProblemScreen(Screen):
         if focus:
             tc.query_one(Tabs).focus()
         tc.active = pid
-        self.focus_side = self.side_name(tc)
+        self.focus_pane = self.leaf_id(tc)
+        if self.pane_maxed:
+            self.apply_maximize()
         return True
 
     def active_pid(self):
@@ -1357,16 +1370,18 @@ class ProblemScreen(Screen):
         return lambda item: self.app.call_from_thread(self.log_write, name, item)
 
     # ---- layout changes
-    def save_layout(self, left, right):
-        self.pane_layout["left"], self.pane_layout["right"] = left, right
+    def save_tree(self, tree):
+        self.pane_tree = tree
+        self.pane_layout["tree"] = tree
         save_settings(layout=self.pane_layout)
+        self.call_after_refresh(self.replay_logs)   # re-wrap logs at the new widths
 
     async def relayout(self):
         """Rebuild both panes from the layout, keeping logs, custom input and the active tabs."""
         if self.query("#custom-input"):
             self.custom_text = self.query_one("#custom-input", TextArea).text
         for tc in self.tabbeds():
-            self.active[self.side_name(tc)] = tc.active
+            self.active[self.leaf_id(tc)] = tc.active
         await self.recompose()
         self.populate()
 
@@ -1389,10 +1404,9 @@ class ProblemScreen(Screen):
             f"only if the input satisfies the constraints of your current level. Esc leaves the editor so "
             f"shortcut keys work again.[/]")
         self.call_after_refresh(self.replay_logs)   # after layout, so lines wrap at the pane's real width
-        if self.pane_layout["split"] and self.query("#tabs-right"):
-            self.set_split(self.pane_layout["left_pct"], save=False)
+        self.apply_sizes()
         for tc in self.tabbeds():
-            want = self.active.get(self.side_name(tc))
+            want = self.active.get(self.leaf_id(tc))
             if want and tc.query(f"TabPane#{want}"):
                 tc.active = want
             elif self.sel_level and tc.query(f"TabPane#level-{self.sel_level}"):
@@ -1415,92 +1429,63 @@ class ProblemScreen(Screen):
                 for it in items:
                     log.write(it)
 
-    def set_split(self, pct, save=True):
-        pct = max(20, min(80, round(pct)))
-        self.pane_layout["left_pct"] = pct
-        if self.query("#tabs-right"):
-            first, second = self.query_one("#tabs-left"), self.query_one("#tabs-right")
-            if self.pane_layout["orient"] == "h":
-                first.styles.width = second.styles.width = "1fr"
-                first.styles.height, second.styles.height = f"{pct}%", "1fr"
-            else:
-                first.styles.height = second.styles.height = "1fr"
-                first.styles.width, second.styles.width = f"{pct}%", "1fr"
-        if save:
-            save_settings(layout=self.pane_layout)
-            self.call_after_refresh(self.replay_logs)   # re-wrap logs at the new width
+    def drag_boundary(self, split_path, index, frac):
+        self.pane_tree = panes.set_boundary(self.pane_tree, split_path, index, frac)
+        self.apply_sizes()
 
     def group_of(self, pid):
         return "levels" if pid and pid.startswith("level-") else pid
 
-    def place(self, lst, x):
-        """Insert pane id x into lst at its natural position (by the default tab order)."""
-        avail = self.available()
-        rank = avail.index(x) if x in avail else len(avail)
-        pos = next((k for k, y in enumerate(lst) if (avail.index(y) if y in avail else len(avail)) > rank), len(lst))
-        lst.insert(pos, x)
-
-    async def action_split(self, orient):
-        """Split the current tab off into a second pane (| beside, _ below). In a split, move it to the other
-        pane; when a pane runs out of tabs the split closes."""
+    async def action_split(self, direction):
+        """tmux-style: split the current pane, moving the current tab into the new pane (beside or below)."""
         pid = self.active_pid()
-        if not pid:
+        tc = self.current_tabbed()
+        if not pid or tc is None:
             return
-        g = self.group_of(pid)
-        left, right = self.sides()
-        was_split = bool(right)
-        self.pane_layout["orient"] = orient
-        if not was_split:
-            if len(left) < 2:
-                self.notify("There's only one tab.")
-                return
-            left.remove(g)
-            right = [g]
-        else:
-            src, dst = (left, right) if g in left else (right, left)
-            src.remove(g)
-            if dst is left:
-                self.place(left, g)              # going back: its usual place
-            else:
-                dst.append(g)
-            if not left or not right:            # a pane emptied: back to one pane
-                merged = list(left)
-                for x in right:
-                    self.place(merged, x)
-                left, right = merged, []
-        self.pane_layout["split"] = bool(right)
-        self.save_layout(left, right)
+        tree, new = panes.split(self.pane_tree, self.leaf_id(tc), direction, self.group_of(pid))
+        if new is None:
+            self.notify("This pane has only this tab. Splitting moves the current tab into the new pane, "
+                        "so the pane needs at least two.", timeout=5)
+            return
+        self.save_tree(tree)
+        self.focus_pane = new
         await self.relayout()
         self.show_tab(pid)
-        name = "the level tabs" if g == "levels" else (pid if not pid.startswith("level-") else pid)
-        if not right:
-            self.notify("Back to one pane.", timeout=3)
-        elif not was_split:
-            self.notify(f"Split {name} off {'to the side' if orient == 'v' else 'below'}. tab switches panes, "
-                        f"{'|' if orient == 'v' else '_'} on a tab moves it across, = joins.", timeout=5)
 
     async def action_split_v(self):
-        await self.action_split("v")
+        await self.action_split("row")
 
     async def action_split_h(self):
-        await self.action_split("h")
+        await self.action_split("col")
 
-    def action_next_pane(self):
-        self.action_cycle_pane(1)
+    async def action_move_tab(self):
+        """Send the current tab to the next pane (reading order); a pane left empty closes."""
+        pid, tc = self.active_pid(), self.current_tabbed()
+        if not pid or len(self.tabbeds()) < 2:
+            self.notify("Only one pane: | or _ splits it.")
+            return
+        target = panes.neighbour(self.pane_tree, self.leaf_id(tc), 1)
+        self.save_tree(panes.move_tab(self.pane_tree, self.group_of(pid), target, self.available()))
+        await self.relayout()
+        self.show_tab(pid)
 
-    def action_prev_pane(self):
-        self.action_cycle_pane(-1)
+    async def action_close_pane(self):
+        tc = self.current_tabbed()
+        if tc is None or len(self.tabbeds()) < 2:
+            self.notify("Only one pane.")
+            return
+        pid = tc.active
+        self.save_tree(panes.close_pane(self.pane_tree, self.leaf_id(tc), self.available()))
+        await self.relayout()
+        if pid:
+            self.show_tab(pid)
 
     async def action_join(self):
-        if not self.query("#tabs-right"):
+        if len(self.tabbeds()) < 2:
             self.notify("Nothing to join: there's one pane.")
             return
         pid = self.active_pid()
-        left, right = self.sides()
-        self.pane_layout["split"] = False
-        for x in right:
-            self.place(left, x)
-        self.save_layout(left, [])
+        self.save_tree(panes.join(self.pane_tree, self.available()))
         await self.relayout()
         if pid:
             self.show_tab(pid)
@@ -1511,30 +1496,29 @@ class ProblemScreen(Screen):
         pid = self.active_pid()
         if not pid:
             return
-        g = self.group_of(pid)
-        left, right = self.sides()
-        lst = left if g in left else right
-        i = lst.index(g)
-        j = max(0, min(len(lst) - 1, i + step))
-        if i == j:
+        tree = panes.reorder(self.pane_tree, self.group_of(pid), step)
+        if tree == self.pane_tree:
             return
-        lst.insert(j, lst.pop(i))
-        self.save_layout(left, right)
+        self.save_tree(tree)
         await self.relayout()
         self.show_tab(pid)
 
+    def action_next_pane(self):
+        self.action_cycle_pane(1)
+
+    def action_prev_pane(self):
+        self.action_cycle_pane(-1)
+
     def action_cycle_pane(self, step):
-        tcs = self.tabbeds()
+        tcs = {self.leaf_id(tc): tc for tc in self.tabbeds()}
         if len(tcs) < 2:
             raise SkipAction()                   # one pane: tab keeps its usual focus-next meaning
         cur = self.current_tabbed()
-        other = tcs[(tcs.index(cur) + step) % len(tcs)]
+        other = tcs[panes.neighbour(self.pane_tree, self.leaf_id(cur), step)]
+        self.focus_pane = self.leaf_id(other)
         if self.pane_maxed:
-            other.display = True
+            self.apply_maximize()
         other.query_one(Tabs).focus()
-        self.focus_side = self.side_name(other)
-        if self.pane_maxed:
-            self.call_after_refresh(self.apply_maximize)
 
     def action_view_level(self, lv):
         self.show_tab(f"level-{int(lv)}")
@@ -1591,20 +1575,17 @@ class ProblemScreen(Screen):
         self.pane_maxed = not self.pane_maxed
         self.apply_maximize()
         if self.pane_maxed:
-            self.notify("Pane maximized: M restores" + (", tab switches pane" if self.query("#tabs-right") else ""),
+            self.notify("Pane maximized: M restores" + (", tab switches pane" if len(self.tabbeds()) > 1 else ""),
                         timeout=3)
 
     def apply_maximize(self):
-        cur = self.current_tabbed()
-        for tc in self.tabbeds():
-            tc.display = not self.pane_maxed or tc is cur
+        """Show only the current pane (and the splits containing it), or everything again."""
+        cur = panes.find_leaf(self.pane_tree, self.focus_pane) or ()
+        for path, w in self.node_widgets.items():
+            w.display = not self.pane_maxed or path == cur[:len(path)]
         for d in self.query(Divider):
             d.display = not self.pane_maxed
         self.query_one("#status").display = not self.pane_maxed
-        if self.pane_maxed:
-            cur.styles.width = cur.styles.height = "1fr"
-        elif self.query("#tabs-right"):
-            self.set_split(self.pane_layout["left_pct"], save=False)
         self.call_after_refresh(self.replay_logs)
 
     # ---- REPL
@@ -1695,9 +1676,12 @@ class ProblemScreen(Screen):
         self.repl.close()
 
     def action_resize(self, delta):
-        if not self.query("#tabs-right"):
+        tc = self.current_tabbed()
+        if tc is None or len(self.tabbeds()) < 2:
             return
-        self.set_split(self.pane_layout["left_pct"] + delta)
+        self.pane_tree = panes.resize(self.pane_tree, self.leaf_id(tc), delta)
+        self.apply_sizes()
+        self.save_tree(self.pane_tree)
 
     def level_pane(self, lv):
         name = f"Lv{lv}" + ("·pre" if lv <= self.meta.get("prefilled_levels", 0) else "")
@@ -1717,8 +1701,6 @@ class ProblemScreen(Screen):
         cur, _ = runner.current_level(self.meta)
         self.populate()
         self.show_tab(f"level-{min(cur, self.unlocked())}", focus=False)
-        if self.tabbed_of("run") is not None and self.tabbed_of("run").id == "tabs-right":
-            self.query_one("#tabs-right", TabbedContent).active = "run"
         self.set_interval(1, self.tick)
         if (self.pdir / "THEORY.md").exists() and runner.current_level(self.meta)[1] <= self.meta.get("prefilled_levels", 0):
             self.notify("This problem has a THEORY.md. Read the Theory tab first.", timeout=6)
@@ -1950,13 +1932,13 @@ class ProblemScreen(Screen):
         tc = event.tabbed_content
         user_side = True
         if "side" in tc.classes:
-            side = self.side_name(tc)
-            self.active[side] = pid
+            leaf = self.leaf_id(tc)
+            self.active[leaf] = pid
             # panes being rebuilt also announce their first tab; only the pane in use moves the focus
             focused_in = self.focused is not None and tc in self.focused.ancestors_with_self
             if focused_in:
-                self.focus_side = side
-            user_side = focused_in or side == self.focus_side
+                self.focus_pane = leaf
+            user_side = focused_in or leaf == self.focus_pane
         if pid and pid.startswith("level-") and user_side:
             self.sel_level = int(pid.split("-")[1])
             self.update_status()
@@ -2761,8 +2743,10 @@ class PracticeApp(App):
     DataTable > .datatable--cursor { background: $primary 60%; text-style: bold; }
     #status { padding: 0 1; height: auto; background: $panel; border-bottom: tall $primary;
               link-style: none; link-style-hover: bold reverse; }
-    #split { layout: horizontal; height: 1fr; }
-    #split.-h { layout: vertical; }
+    #panes { height: 1fr; }
+    .split { width: 1fr; height: 1fr; }
+    .split.-row { layout: horizontal; }
+    .split.-col { layout: vertical; }
     TabbedContent.side { height: 1fr; width: 1fr; }
     TabbedContent.side Underline > .underline--bar { color: $text-muted 40%; background: $panel; }
     TabbedContent.side:focus-within Underline > .underline--bar { color: $accent; }
