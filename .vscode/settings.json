@@ -1,5 +1,7 @@
 // Managed by practice.py (home screen: a toggles completions).
 // Regular completions are ON. AI features (Copilot, inline/next-edit suggestions, chat) are always off.
+// Layout: terminal panel on the left, editor on the right (if the panel is elsewhere, run
+// "View: Move Panel Left" once; VS Code remembers it for this folder).
 {
   "editor.quickSuggestions": {
     "other": "on",
@@ -33,5 +35,8 @@
   "files.exclude": {
     "**/__pycache__": true,
     "**/.custom_input.json": true
-  }
+  },
+  "workbench.panel.defaultLocation": "left",
+  "workbench.panel.opensMaximized": "never",
+  "terminal.integrated.defaultLocation": "view"
 }

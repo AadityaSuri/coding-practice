@@ -1,0 +1,26 @@
+{
+  // "Tasks: Run Task" → "Practice TUI" starts the TUI in a terminal in the panel, which this repo's
+  // settings put on the left of the editor. To start it whenever this folder opens, add
+  // "runOptions": {"runOn": "folderOpen"} below (VS Code asks once to allow automatic tasks).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Practice TUI",
+      "type": "process",
+      "command": "python3",
+      "windows": { "command": "python" },
+      "args": ["practice.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": false,
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "showReuseMessage": false,
+        "clear": true,
+        "close": true
+      }
+    }
+  ]
+}

@@ -334,6 +334,14 @@ AI_OFF = {
     "python.analysis.inlayHints.callArgumentNames": "off",
     "files.exclude": {"**/__pycache__": True, "**/.custom_input.json": True},
 }
+# Window layout for this repo: the panel (where the integrated terminal running the TUI lives) on the left,
+# editors (solution.py) on the right. VS Code applies panel position to workspaces it hasn't seen yet;
+# for one it has, run "View: Move Panel Left" once and it is remembered.
+LAYOUT = {
+    "workbench.panel.defaultLocation": "left",
+    "workbench.panel.opensMaximized": "never",
+    "terminal.integrated.defaultLocation": "view",
+}
 COMPLETIONS = {
     False: {
         "editor.quickSuggestions": {"other": "off", "comments": "off", "strings": "off"},
@@ -377,9 +385,11 @@ def completions_enabled():
 def set_completions(on):
     header = ("// Managed by practice.py (home screen: a toggles completions).\n"
               "// Regular completions are " + ("ON" if on else "OFF") + ". AI features (Copilot, inline/next-edit "
-              "suggestions, chat) are always off.\n")
+              "suggestions, chat) are always off.\n"
+              "// Layout: terminal panel on the left, editor on the right (if the panel is elsewhere, run\n"
+              "// \"View: Move Panel Left\" once; VS Code remembers it for this folder).\n")
     VSCODE_SETTINGS.parent.mkdir(exist_ok=True)
-    VSCODE_SETTINGS.write_text(header + json.dumps({**COMPLETIONS[on], **AI_OFF}, indent=2) + "\n")
+    VSCODE_SETTINGS.write_text(header + json.dumps({**COMPLETIONS[on], **AI_OFF, **LAYOUT}, indent=2) + "\n")
     autosync.trigger([VSCODE_SETTINGS])
 
 
