@@ -56,10 +56,12 @@ If solving the problem requires a concept that a strong generalist engineer woul
 ## Scheduled run procedure
 
 1. Sync: `git pull --rebase origin main`.
-2. **Reviews** (before generating): for every problem with `levels_passed == levels_total` in `progress.json`, whose `solution.py` differs from `_ref/starter.py`, and which has no `REVIEW.md` yet, write `REVIEW.md` in its folder (at most 2 per run, oldest first). See "Code review" below. Commit them with message `Review <id>`.
+2. **Reviews** (before generating): for every problem with `levels_passed == levels_total` in `progress.json`, whose `solution.py` differs from `_ref/starter.py`, and which has no `REVIEW.md` yet, write `REVIEW.md` in its folder (at most 2 per run, oldest first). See "Code review" below. Commit them with message `Review <id>`. (A redo moves the old `REVIEW.md` into `attempts/attemptN/`, so a finished redo gets a fresh review.)
 3. Spec: `python pick_next.py --explain`.
    - If it prints `"action": "nudge"`, an earlier problem is still unsolved, and **no new problem is generated** this run. Skip steps 4-11: push any reviews from step 2 and nothing else. The final reply is a nudge (see "Nudges" below).
    - Otherwise (`"action": "generate"`), use its `theme`, `tier`, `format`, `core_skill`, `variant_of` and `callback_of` exactly as printed. If the core skill truly can't fit the theme naturally, use the closest-fitting skill allowed at that tier and say so in the final reply.
+   - **`request`** (a topic the user asked for with `pick_next.py --request` or `n` in the TUI): build the problem around it. It overrides `theme` (use the closest key of `THEMES`) and, if it names a technique, `core_skill`; keep `tier` and `format` from the spec. After the problem validates, set that request's `status` to `"used"` and `used_by` to the new id in `requests.json`, and commit it with the problem.
+   - **`recent_feedback`** (the user's latest ratings: difficulty 1-5, fun 1-5, comment): adapt the style to the comments, e.g. less parsing, more state-over-time, shorter statements, a theme they loved. Don't change the tier yourself; the picker already uses the difficulty ratings.
 4. Research (best effort, about 5 minutes; skip if web search is unavailable): run 2-4 web searches for practical, low-level-design, machine-coding or multi-level ("progressive") interview questions, OA write-ups or engineering blog posts related to the theme or core skill. Rotate sources: big tech, AI labs, fintech, infra and observability companies, trading firms, startups, interview prep sites, real system internals (Redis, Kafka, Postgres, Linux, vLLM, git, Lucene). Prefer companies and topics not already cited in `IDEAS.md`. Append 3-6 new seeds to `IDEAS.md` in its format, skipping duplicates.
 5. Design: pick or combine seeds that fit the spec (or invent a scenario), then make it your own as described above. Mark any seed you drew on with `(used: <id>)`. Decide whether it needs `THEORY.md`.
 6. Avoid repeats: read every `problems/*/meta.json` (title, summary, skills). The new problem must be a different scenario and a different mechanism from all of them. Avoid `avoid_skills` other than the core skill. For a variant, read the original's `level*.md` (never `_ref/`) and write a new scenario that exercises the same mechanism the user struggled with.
@@ -67,9 +69,9 @@ If solving the problem requires a concept that a strong generalist engineer woul
 8. Write the files described below.
 9. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
 10. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing but reviews and IDEAS.md seeds, and end with a failure summary containing the validator output.
-11. Commit `problems/<id>/` and `IDEAS.md` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
-12. Never modify `progress.json`, the tooling, or existing problems — except adding `REVIEW.md` files in step 2.
-13. Final reply for a generated problem (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, validation result, and which problems got a REVIEW.md. No hints about the solution.
+11. Commit `problems/<id>/`, `IDEAS.md` and (if a request was used) `requests.json` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
+12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
+13. Final reply for a generated problem (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, whether it answers one of their requests, validation result, and which problems got a REVIEW.md. End with how to start: `git pull`, then `python practice.py` (the TUI also pulls on launch). No hints about the solution.
 
 ## Nudges
 
@@ -78,7 +80,7 @@ When the spec says `"action": "nudge"`, the final reply (it becomes the push/ema
 - First line: the problem's title and where they are (`status`: not started, or which level), plus how long it has been waiting (`days_waiting`). If `missed_slots` > 0, say that many new problems have been held back.
 - One sentence on why it's worth finishing, specific to that problem: what the next level adds or what skill it builds. No spoilers or hints about the solution.
 - If a REVIEW.md was written this run, mention it.
-- The command to resume: `python practice.py` (or `python runner.py <folder>`), and that a broken problem can be marked with `b` in the TUI or `runner.py <folder> --bad "reason"` to unblock.
+- The command to resume: `python practice.py` (or `python runner.py <folder>`), and that a broken problem can be marked with `b` in the TUI or `runner.py <folder> --bad "reason"` to unblock. Voluntary redos never block new problems; don't nudge about them.
 - Plain tone. No guilt-tripping, no exclamation marks, no "Don't forget!". Vary the wording between runs.
 
 ## Code review (`REVIEW.md`)
@@ -90,6 +92,7 @@ Review the user's passing `solution.py` the way a strong interviewer at Stripe o
 - **Correctness risks**: edge cases the tests didn't force but a real system would hit.
 - **Structure and readability**: decomposition, naming, data modelling, duplicated logic, how well the design absorbed later levels (did level N force a rewrite?). If `snapshots/level<N>.py` exist, compare them: point out where an early decision made a later level painful, or where the design absorbed a new level cleanly. If `notes.md` exists, compare the planned approach with what they built. `progress.json` has their run history (`runs`) and timed sessions (`timed_sessions`); mention them only when telling (e.g. many failed runs on one level).
 - **Python**: idioms that would make the code shorter or clearer (collections, bisect, heapq, dataclasses, generators).
+- **Help used**: if `hints.md` exists, note what the hints unblocked and what that says about the gap to close. If this is a redo (`attempts/attempt<N>/` exists, `progress.json` has `previous_attempts`), compare with the earlier attempt: time taken, test runs, and how the design changed.
 - **Design follow-ups**: if `answers.md` exists, respond to each answer: what's right, what's missing, what an interviewer would push on next. If it doesn't, list the follow-up questions as still open.
 - **One thing to practise next.**
 
@@ -115,6 +118,9 @@ Time complexity matters, but on the higher levels of a problem, where the system
 - Below `efficiency_level`, keep large inputs moderate. Efficiency shouldn't be what the early levels test.
 - The statement must give real constraints (max records, max ops, value ranges) so the user can reason about complexity. Each level that raises scale says so explicitly ("up to 200,000 operations").
 - `null` only when the scenario has no meaningful scaling dimension. That should be rare; explain why in the final reply.
+- **Profiling support.** The user can profile their solution against the reference on growing inputs (`z` in the TUI, `runner.py --profile`). For that, `gen_tests.scaled(rng, level, n)` must build an input whose size grows with `n`, and `meta.profile_max_n` is the largest `n` used (the reference should take roughly 20-500 ms there; the validator rejects more than 5 s). Define `n` as the quantity the constraints are stated in (records, operations, nodes...), so the reported slope means what the statement means.
+- `meta.complexity` maps every level to the intended time complexity in the statement's terms, e.g. `"O(n log n) for n operations"`. It is shown to the user next to their profile, so make it precise and don't give away more than a complexity class.
+- **Memory (optional).** Set `meta.memory_limit_mb` only when memory is part of the problem (bounded caches, streaming with limited state). The runner measures peak RSS growth per test, which is approximate, so leave at least 3x headroom over the reference and state the limit in the level that introduces it.
 
 ## Level design
 
@@ -122,6 +128,7 @@ Time complexity matters, but on the higher levels of a problem, where the system
 - Each `levelN.md` describes only what that level adds (plus anything it clarifies), with 1-3 worked examples. `level1.md` also has the scenario, the full input format for level 1, and the signature. Later level files are not opened until the earlier level passes, so level 1 must not hint at what comes later.
 - Spec precision is the point. Pin down: ordering and tie-breaks, rounding (money is integer cents; state the rounding rule), inclusive/exclusive boundaries, what happens to unknown IDs or malformed input (or guarantee it can't happen), output order, and duplicate handling. If the input can be unsorted, say so.
 - Errors are return values (e.g. `"ERROR"`, `null`, `false`), never exceptions.
+- Examples double as starting points for the user's custom inputs (the TUI's `n` key loads them), so keep them small and readable, and use only JSON-representable values.
 
 ## Design follow-ups (`followups.md`)
 
@@ -131,7 +138,7 @@ Every problem has `followups.md` with 2-4 numbered, ungraded discussion question
 
 - `function`: one function `entry(*args)`. Test input is the args list. Use a single signature for all levels (later levels may just use parts of the input earlier levels leave empty).
 - `class`: a class `entry`; test input is a list of operations `[["method", arg1, ...], ...]`, optionally starting with `["__init__", ...]`. The output is the list of every op's return value (`None` for void). In build format `solution.py` contains only the level-1 methods; each `levelN.md` gives the signatures of the methods it adds. Use this for stores, caches, schedulers, limiters.
-- `custom`: `harness.py` in the problem folder defines `run(solution_module, test_input) -> output`. Use for oracle/black-box problems (the harness builds the oracle from hidden data, counts calls, and returns e.g. `{"answer": ..., "within_budget": true}`) or for invariant checks. It must be deterministic. Don't use real threads or wall-clock time in any mode: model time and interleavings as explicit inputs.
+- `custom`: `harness.py` in the problem folder defines `run(solution_module, test_input) -> output`. The user's custom inputs are passed to it the same way, so its input format must be something a person can type as JSON. Use for oracle/black-box problems (the harness builds the oracle from hidden data, counts calls, and returns e.g. `{"answer": ..., "within_budget": true}`) or for invariant checks. It must be deterministic. Don't use real threads or wall-clock time in any mode: model time and interleavings as explicit inputs.
 
 Arguments and outputs are JSON types only. Dict keys are strings.
 
@@ -152,7 +159,9 @@ _ref/bugs.md              bug-squash only: the planted bugs
 harness.py                only for mode=custom
 ```
 
-User-created later: `answers.md` (their follow-up answers), `notes.md` (their planning notes), `snapshots/level<N>.py` (their solution when each level first passed). Added by the scheduled run later: `REVIEW.md`.
+Created later by the user's tools (never by the generator): `answers.md` (follow-up answers), `notes.md` (planning notes), `hints.md` (hints they asked for), `snapshots/level<N>.py` (their solution when each level first passed), `attempts/attempt<N>/` (archived work from a redo). Local only, gitignored: `.custom_input.json`, `.timer.json`. Added by the scheduled run later: `REVIEW.md`.
+
+Repository-level files the scheduled run reads: `progress.json` (never edit), `requests.json` (topic requests; mark used ones), `IDEAS.md` (append seeds).
 
 `meta.json`:
 
@@ -170,6 +179,13 @@ User-created later: `answers.md` (their follow-up answers), `notes.md` (their pl
   "entry": "compute_bills",
   "efficiency_level": 3,
   "time_limit_s": 3,
+  "profile_max_n": 40000,
+  "complexity": {
+    "1": "O(n) in the number of records",
+    "2": "O(n + c log c) for c changes",
+    "3": "O(n + t log t) for t tiers",
+    "4": "same as level 3, with O(1) duplicate checks"
+  },
   "compare": "exact",
   "summary": "One line describing the scenario, not the solution.",
   "skills": ["parsing", "hash-maps", "sorting"],
@@ -178,18 +194,19 @@ User-created later: `answers.md` (their follow-up answers), `notes.md` (their pl
 }
 ```
 
-Add `"callback_of": "<id>"` for callbacks. `theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short kebab-case tags for the core mechanisms used, preferably from `SKILLS`.
+Add `"callback_of": "<id>"` for callbacks and `"memory_limit_mb": <int>` only when memory is part of the problem. `theme` must be a key of `THEMES` in `pick_next.py`. `skills` are 2-4 short kebab-case tags for the core mechanisms used, preferably from `SKILLS`.
 
 `_ref/brute.py` is written from the statement, not from the reference: replay day by day, rescan all history, recompute everything per query. It may not import the reference. It only has to be fast on `small` inputs. It doubles as the "natural naive approach" for the efficiency check, so make it the straightforward version a candidate would plausibly write first, not something artificially slow.
 
 `_ref/gen_tests.py` defines, each taking the level number:
 
-- `valid(inp, level) -> bool`: checks every guarantee the statement makes for that level. Every generated input is asserted against it.
+- `valid(inp, level) -> bool`: checks every guarantee the statement makes for that level. Every generated input is asserted against it. It also gates the TUI's custom-input expected output, so it receives arbitrary user-typed JSON: it must return `False` (never raise) for anything malformed — wrong types, wrong arity, missing fields. Check the shape first (`isinstance`, lengths) before looking inside.
 - `visible(level)`: exactly the examples shown in `levelN.md` (bug-squash: level 1 examples; later levels may return 1-2 representative cases).
 - `edge(level)`: up to 6 edge cases for features introduced at that level.
 - `small(rng, level)`: tiny, high-variety inputs with lots of collisions and boundary values (brute must run in milliseconds). Should exercise every feature up to `level`, especially that level's.
 - `medium(rng, level)`: hundreds to a few thousand records.
 - `large(rng, level)`: for levels ≥ `efficiency_level`, at the scale where the naive approach clearly times out, including worst-case shapes for it. Below that, moderate. Keep each level's test file under ~4MB.
+- `scaled(rng, level, n)`: an input of size about `n` (see "Profiling support"), using every feature up to `level`, shaped like a typical large case. Must satisfy `valid`.
 
 `rng` is a `random.Random`. Inputs for level k use only features introduced at levels ≤ k.
 

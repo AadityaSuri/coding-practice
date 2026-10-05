@@ -39,6 +39,7 @@ from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Ma
                              Static, Tab, TabbedContent, TabPane, Tabs, TextArea)
 
 import autosync
+import hint
 import pick_next
 import runner
 
@@ -50,6 +51,7 @@ SCHEDULE_DAYS = pick_next.SCHEDULE_DAYS   # Monday=0 ... Sunday=6
 SCHEDULE_TIME = (12, 53)
 SKIPPED_DATES = {"2026-10-05"}            # one-off skips
 DEFAULT_TIMED_MINUTES = 90
+REDO_AFTER_DAYS = 30                      # solved problems older than this are suggested for a redo
 
 # --------------------------------------------------------------------------
 # palette: derived from the active Textual theme (ctrl+p -> "Change theme")
@@ -298,9 +300,9 @@ def load_gen(pdir):
     return runner._load_module(pdir / "_ref" / "gen_tests.py", "gen_tests_tui")
 
 
-def code_view(code, lexer="python"):
+def code_view(code, lexer="python", highlight=None):
     return Syntax(code, lexer, line_numbers=lexer == "python", word_wrap=False, theme=CODE_THEME,
-                  indent_guides=lexer == "python", background_color=CODE_BG)
+                  indent_guides=lexer == "python", background_color=CODE_BG, highlight_lines=set(highlight or ()))
 
 
 # --------------------------------------------------------------------------
@@ -449,6 +451,56 @@ class LogModal(ModalScreen):
             log.write(line)
 
 
+class ConfirmModal(ModalScreen):
+    BINDINGS = [Binding("escape,n", "dismiss(False)", "No"), Binding("y", "dismiss(True)", "Yes")]
+
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal"):
+            yield Static(self.text)
+            with Horizontal(id="confirm-buttons"):
+                yield Button("Yes  y", id="yes", variant="primary")
+                yield Button("No  n", id="no")
+
+    def on_button_pressed(self, event):
+        self.dismiss(event.button.id == "yes")
+
+
+class RatingModal(ModalScreen):
+    BINDINGS = [Binding("escape", "dismiss", "Skip")]
+
+    def __init__(self, title):
+        super().__init__()
+        self.title_text = title
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal"):
+            yield Static(f"[b]Rate [{C1}]{escape(self.title_text)}[/][/]  (it tunes difficulty and what gets "
+                         f"generated next)")
+            yield Label("Difficulty 1-5 (1 = too easy, 3 = about right, 5 = too hard)")
+            yield Input(placeholder="3", id="difficulty", max_length=1)
+            yield Label("Fun 1-5")
+            yield Input(placeholder="4", id="fun", max_length=1)
+            yield Label("Comment (optional): what to do more or less of")
+            yield Input(placeholder="e.g. too much parsing, loved the state-over-time part", id="comment")
+            yield Label(f"[{DIM}]enter on the last field to save, esc to skip[/]")
+
+    def on_input_submitted(self, event):
+        ids = ["difficulty", "fun", "comment"]
+        i = ids.index(event.input.id)
+        if i < 2:
+            self.query_one(f"#{ids[i + 1]}", Input).focus()
+            return
+        d, f = self.query_one("#difficulty", Input).value.strip(), self.query_one("#fun", Input).value.strip()
+        if not (d.isdigit() and f.isdigit() and 1 <= int(d) <= 5 and 1 <= int(f) <= 5):
+            self.notify("Difficulty and fun must be numbers from 1 to 5.", severity="error")
+            return
+        self.dismiss((int(d), int(f), event.value.strip()))
+
+
 class InputModal(ModalScreen):
     BINDINGS = [Binding("escape", "dismiss", "Cancel")]
 
@@ -475,6 +527,7 @@ class HomeScreen(Screen):
         Binding("f", "filter", "Filter"),
         Binding("g", "pull", "Pull new problems"),
         Binding("p", "push", "Push progress"),
+        Binding("n", "request", "Request a topic"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "app.quit", "Quit"),
     ]
@@ -527,7 +580,9 @@ class HomeScreen(Screen):
             if not self.keep(st):
                 continue
             extras = [name for name, f in (("theory", "THEORY.md"), ("notes", "notes.md"), ("answers", "answers.md"),
-                                           ("review", "REVIEW.md")) if (pdir / f).exists()]
+                                           ("hints", "hints.md"), ("review", "REVIEW.md")) if (pdir / f).exists()]
+            if rec and rec.get("redo"):
+                extras.insert(0, f"attempt {rec['redo']}")
             mark = {"new": f"[b {HI}]★[/]", "done": f"[b {OK}]✓[/]", "bad": f"[{BAD}]✗[/]"}.get(st, f"[{C1}]▶[/]")
             st_text = {"new": f"[{HI}]new[/]", "done": f"[{OK}]solved[/]", "bad": f"[{BAD}]bad[/]"}.get(
                 st, f"[{C1}]{st}[/]")
@@ -577,6 +632,20 @@ class HomeScreen(Screen):
         lines += ["", h("Streak"),
                   f"  [b {WARN}]{cur}[/] day{'s' if cur != 1 else ''} {flame}  [{DIM}]· best {best}[/]", ""]
         lines += heatmap(counts, today)
+        reqs = pick_next.pending_requests()
+        if reqs:
+            lines += ["", h("Your requests") + f" [{DIM}](used by the next new problem)[/]"]
+            lines += [f"  [{C2}]•[/] {escape(r['text'])}" for r in reqs[:4]]
+        due = []
+        for _, m in problems:
+            r = progress.get(m["id"])
+            if r and not r.get("redo") and not r.get("bad") and r["levels_passed"] >= m["levels"]:
+                solved_at = max((r.get("level_pass_ts") or {}).values(), default=r["first_run_ts"])
+                if now - solved_at >= REDO_AFTER_DAYS * 86400:
+                    due.append(m["title"])
+        if due:
+            lines += ["", h("Due for a redo") + f" [{DIM}](open it, then R)[/]"]
+            lines += [f"  [{C2}]↻[/] {escape(t)}" for t in due[:3]]
         weights, stats = pick_next.theme_weights(records, now, set())
         seen = sorted(((m, t, n) for t, (n, m) in stats.items() if n), key=lambda x: x[0])
         if seen:
@@ -615,6 +684,16 @@ class HomeScreen(Screen):
     def action_pull(self):
         self.app.git_pull()
 
+    def action_request(self):
+        def done(text):
+            if text:
+                pick_next.add_request(text)
+                self.notify("Queued. The next generated problem will be built around it.")
+                self.action_refresh()
+        self.app.push_screen(InputModal(
+            "What should a future problem be about? (a system, a technique, a company's style...)",
+            "e.g. a rate limiter with Redis-style semantics"), done)
+
     def action_push(self):
         self.app.git_push()
 
@@ -638,6 +717,11 @@ class ProblemScreen(Screen):
         Binding("n", "next_example", "Load example", show=False),
         Binding("d", "toggle_diff", "Snapshot diff", show=False),
         Binding("b", "bad", "Mark bad", show=False),
+        Binding("z", "profile", "Profile"),
+        Binding("u", "coverage", "Coverage"),
+        Binding("h", "hint", "Hint"),
+        Binding("f", "rate", "Rate", show=False),
+        Binding("R", "redo", "Redo from scratch", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
         # priority so they keep working after clicking into a pane; skipped inside text inputs
@@ -660,6 +744,8 @@ class ProblemScreen(Screen):
         self.last_fail = None
         self.snap_diff = False
         self.snap_selected = None
+        self.cov = None            # last coverage result and the source it was computed on
+        self.asked_rating = False
 
     # ---- layout
     def compose(self) -> ComposeResult:
@@ -673,6 +759,8 @@ class ProblemScreen(Screen):
                     yield VerticalScroll(Markdown(self.read("THEORY.md")))
             with TabPane("Run", id="run"):
                 yield RichLog(id="run-log", wrap=True, markup=True)
+            with TabPane("Perf", id="perf"):
+                yield RichLog(id="perf-log", wrap=False, markup=True)
             with TabPane("Custom", id="custom"):
                 with Vertical(id="custom-box"):
                     yield Static(id="custom-help")
@@ -685,7 +773,7 @@ class ProblemScreen(Screen):
             with TabPane("Notes", id="notes"):
                 yield VerticalScroll(Markdown(id="notes-md"))
             with TabPane("Solution", id="solution"):
-                yield VerticalScroll(Static(id="solution-code"))
+                yield VerticalScroll(Static(id="coverage-summary"), Static(id="solution-code"))
             with TabPane("Snapshots", id="snapshots"):
                 with Horizontal():
                     yield OptionList(id="snap-list")
@@ -697,6 +785,8 @@ class ProblemScreen(Screen):
             if (self.pdir / "followups.md").exists():
                 with TabPane("Follow-ups", id="followups"):
                     yield VerticalScroll(Markdown(self.followups_text(), id="followups-md"))
+            if (self.pdir / "hints.md").exists():
+                yield self.hints_pane()
             if self.complete():
                 yield self.reference_pane()
             if (self.pdir / "REVIEW.md").exists():
@@ -793,6 +883,10 @@ class ProblemScreen(Screen):
         bits.append(f"[b {OK}]complete[/]" if passed >= m["levels"] else f"level [b {HI}]{cur}[/]/{m['levels']}")
         if rec:
             bits.append(f"[{DIM}]{rec['attempts']} runs[/]")
+            if rec.get("hints"):
+                bits.append(f"[{WARN}]{len(rec['hints'])}/{runner.MAX_HINTS} hints[/]")
+            if rec.get("redo"):
+                bits.append(f"[{C2}]attempt {rec['redo']}[/]")
         if (self.pdir / "THEORY.md").exists():
             bits.append(f"[{WARN}]theory[/]")
         timer = self.timer_text()
@@ -801,9 +895,28 @@ class ProblemScreen(Screen):
             line2 += "    " + timer
         self.query_one("#status", Static).update(sep.join(bits) + "\n" + line2)
 
+    def hints_pane(self):
+        return TabPane("Hints", VerticalScroll(Markdown(self.read("hints.md"), id="hints-md")), id="hints")
+
     def refresh_solution(self):
         p = self.pdir / "solution.py"
-        self.query_one("#solution-code", Static).update(code_view(p.read_text()) if p.exists() else "no solution.py")
+        src = p.read_text() if p.exists() else ""
+        summary = self.query_one("#coverage-summary", Static)
+        missed = None
+        if self.cov and "error" not in self.cov:
+            if self.cov["source"] == src:
+                missed = self.cov["missed"]
+                summary.update(
+                    f"[b {C2}]coverage[/] {self.cov['pct']:.0f}% of lines ran across {self.cov['tests']} tests "
+                    f"(levels 1..{self.cov['level']}, large tests excluded)" +
+                    (f"  ·  [{WARN}]never executed (highlighted): {runner.format_ranges(missed)}[/]" if missed
+                     else f"  ·  [{OK}]every line executed[/]"))
+            else:
+                summary.update(f"[{DIM}]solution.py changed since the last coverage run; press u to rerun[/]")
+        else:
+            summary.update(f"[{DIM}]press u to highlight lines no test executes[/]")
+        self.query_one("#solution-code", Static).update(code_view(src, highlight=missed) if p.exists()
+                                                         else "no solution.py")
 
     def refresh_notes(self):
         p = self.pdir / "notes.md"
@@ -877,6 +990,16 @@ class ProblemScreen(Screen):
                           Text(f"level {through}" if through else "—", style=HI if through else DIM))
         sessions = rec.get("timed_sessions", [])
         lines = []
+        prev = rec.get("previous_attempts") or []
+        if prev:
+            lines += [h("Attempts")]
+            for a in prev:
+                took = a.get("secs_to_full_pass")
+                took_s = f"{took / 3600:.1f} h" if took else "?"
+                lines.append(f"  attempt {a['attempt']}: solved in [{HI}]{took_s}[/] (wall clock)  ·  "
+                             f"{a.get('attempts', 0)} test runs  ·  {len(a.get('hints') or [])} hints")
+            lines.append(f"  attempt {rec.get('redo')}: in progress  ·  {rec.get('attempts', 0)} test runs so far")
+            lines.append("")
         if not rec.get("runs"):
             lines.append(f"[{DIM}]No logged runs yet. Full test runs (t) appear here.[/]")
         if sessions:
@@ -1155,6 +1278,156 @@ class ProblemScreen(Screen):
         for lv in range(self.shown_levels + 1, self.unlocked() + 1):
             tabs.add_pane(self.level_pane(lv), after=f"level-{lv - 1}")
             self.notify(f"Level {lv} unlocked: see the Lv{lv} tab.", timeout=6)
+        rec = runner.problem_record(self.meta) or {}
+        if self.complete() and not rec.get("rating") and not self.asked_rating:
+            self.asked_rating = True
+            self.action_rate()
+
+    # ---- rating, redo, hints, profiling, coverage
+    def action_rate(self):
+        def done(result):
+            if result:
+                runner.record_rating(self.meta, *result)
+                self.notify("Thanks. Your rating feeds the next problems.")
+        self.app.push_screen(RatingModal(self.meta["title"]), done)
+
+    def action_redo(self):
+        if not self.complete():
+            self.notify("Redo is for problems you've fully solved.")
+            return
+        n = len((runner.problem_record(self.meta) or {}).get("previous_attempts") or []) + 1
+
+        def done(yes):
+            if not yes:
+                return
+            runner.start_redo(self.meta, self.pdir)
+            self.app.pop_screen()
+            self.app.push_screen(ProblemScreen(self.pdir))
+            self.app.notify(f"Attempt {n} archived to attempts/attempt{n}/. Starting fresh from the starter code.")
+        self.app.push_screen(ConfirmModal(
+            f"[b]Redo from scratch?[/]\n\nYour solution, snapshots, notes, answers, hints and review move to "
+            f"[{C2}]attempts/attempt{n}/[/] and solution.py goes back to the starter code. Your stats keep the first "
+            f"attempt; the new one is tracked separately so you can compare."), done)
+
+    def action_hint(self):
+        used = len((runner.problem_record(self.meta) or {}).get("hints") or [])
+        if used >= runner.MAX_HINTS:
+            self.notify(f"You've used all {runner.MAX_HINTS} hints for this problem.")
+            return
+        if not hint.claude_available():
+            self.notify("Hints need the `claude` command (Claude Code) on your PATH.", severity="error", timeout=6)
+            return
+        level = runner.current_level(self.meta)[0]
+        kind = {1: "a nudge (a question)", 2: "the key idea", 3: "an outline of the approach"}[used + 1]
+
+        def done(yes):
+            if not yes:
+                return
+            fail = runner.format_failure(self.meta, *self.last_fail) if self.last_fail else ""
+            self.notify("Asking Claude for a hint...", timeout=4)
+            self.hint_worker(level, used + 1, fail)
+        self.app.push_screen(ConfirmModal(
+            f"[b]Hint {used + 1} of {runner.MAX_HINTS}[/] for level {level}: {kind}.\n\n"
+            f"Each hint lowers this problem's score by {pick_next.HINT_PENALTY:.1f}, which slows your "
+            f"difficulty ramp a little. No code, ever."), done)
+
+    @work(thread=True, exclusive=True, group="hint")
+    def hint_worker(self, level, n, fail):
+        ok, text = hint.get_hint(self.pdir, self.meta, level, n, fail)
+        if ok:
+            runner.record_hint(self.meta, self.pdir, level, text)
+        self.app.call_from_thread(self.show_hint, ok, text)
+
+    def show_hint(self, ok, text):
+        if not ok:
+            self.app.push_screen(LogModal("Couldn't get a hint", [escape(text)]))
+            return
+        tabs = self.query_one("#tabs", TabbedContent)
+        if self.query("#hints"):
+            self.query_one("#hints-md", Markdown).update(self.read("hints.md"))
+        else:
+            tabs.add_pane(self.hints_pane(), after="history")
+        tabs.active = "hints"
+        self.update_status()
+
+    def action_profile(self):
+        if self.busy:
+            self.notify("A run is already in progress.")
+            return
+        level = runner.current_level(self.meta)[0]
+        self.busy = True
+        tabs = self.query_one("#tabs", TabbedContent)
+        tabs.query_one(Tabs).focus()
+        tabs.active = "perf"
+        log = self.query_one("#perf-log", RichLog)
+        log.clear()
+        intended = (self.meta.get("complexity") or {}).get(str(level))
+        log.write(f"[b {C1}]Profiling level {level}[/]  [{DIM}]your solution vs the reference on growing inputs "
+                  f"(up to n={self.meta.get('profile_max_n', 10000)}; each size capped at 15s)[/]")
+        if intended:
+            log.write(f"[{DIM}]intended:[/] {escape(intended)}")
+        log.write(f"\n  {'n':>8}  {'yours':>11}  {'reference':>11}  {'ratio':>7}  {'your mem':>9}  status")
+        self.profile_worker(level, log)
+
+    @work(thread=True, exclusive=True, group="tests")
+    def profile_worker(self, level, log):
+        write = lambda s: self.app.call_from_thread(log.write, s)  # noqa: E731
+        try:
+            def on_point(p):
+                t = f"{p['t'] * 1000:.1f} ms" if p.get("t") is not None else "-"
+                rt = f"{p['ref_t'] * 1000:.1f} ms" if p.get("ref_t") is not None else "-"
+                ratio = f"{p['t'] / p['ref_t']:.1f}x" if p.get("t") and p.get("ref_t") else "-"
+                colour = OK if p["status"] == "ok" else BAD
+                write(f"  {p['n']:>8}  {t:>11}  {rt:>11}  {ratio:>7}  {runner.format_mem(p.get('mem')):>9}  "
+                      f"[{colour}]{escape(p['status'])}[/]")
+            res = runner.profile(self.pdir, self.meta, level, on_point=on_point)
+            if "error" in res:
+                write(f"[{WARN}]{escape(res['error'])}[/]")
+                return
+            k, rk = res["slope"], res["ref_slope"]
+            write("")
+            write(f"[b]yours:[/]     {escape(res['verdict'])}" + (f" [{DIM}](slope {k:.2f})[/]" if k is not None else ""))
+            write(f"[b]reference:[/] {escape(res['ref_verdict'])}" + (f" [{DIM}](slope {rk:.2f})[/]" if rk is not None else ""))
+            if res.get("ratio"):
+                colour = OK if res["ratio"] < 3 else WARN if res["ratio"] < 10 else BAD
+                write(f"at n={res['ratio_n']} yours takes [{colour}]{res['ratio']:.1f}x[/] the reference's time")
+            write(f"\n[{DIM}]slope = how time grows with n on a log-log scale: ~1 linear, ~2 quadratic. "
+                  f"Constant factors show up in the ratio, not the slope.[/]")
+        except Exception as e:  # noqa: BLE001
+            write(f"[{BAD}]profiler error: {escape(repr(e))}[/]")
+        finally:
+            self.busy = False
+
+    def action_coverage(self):
+        if self.busy:
+            self.notify("A run is already in progress.")
+            return
+        self.busy = True
+        level = self.unlocked()
+        self.notify(f"Measuring coverage over levels 1..{level} (large tests excluded)...", timeout=4)
+        self.coverage_worker(level)
+
+    @work(thread=True, exclusive=True, group="tests")
+    def coverage_worker(self, level):
+        try:
+            src = (self.pdir / "solution.py").read_text()
+            res = runner.coverage(self.pdir, self.meta, level)
+            res.update(source=src, level=level)
+            self.cov = res
+            self.app.call_from_thread(self.show_coverage)
+        except Exception as e:  # noqa: BLE001
+            self.app.call_from_thread(self.notify, f"coverage failed: {e!r}", severity="error")
+        finally:
+            self.busy = False
+
+    def show_coverage(self):
+        if "error" in self.cov:
+            self.notify(self.cov["error"], severity="error")
+            return
+        tabs = self.query_one("#tabs", TabbedContent)
+        tabs.query_one(Tabs).focus()
+        tabs.active = "solution"
+        self.refresh_solution()
 
     # ---- custom input
     def action_custom(self):
@@ -1271,6 +1544,10 @@ class PracticeApp(App):
     #timed-summary { height: auto; padding: 1 0; }
     #modal { width: 90; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: thick $primary; }
     #modal-log { height: auto; max-height: 30; }
+    #confirm-buttons { height: auto; margin-top: 1; }
+    #confirm-buttons Button { margin: 0 2 0 0; }
+    #coverage-summary { height: auto; padding: 0 0 1 0; }
+    #perf-log { height: 1fr; border: round $primary; background: $background; }
     ModalScreen { align: center middle; background: $background 70%; }
     Button.-primary { background: $primary; color: $background; text-style: bold; }
     """

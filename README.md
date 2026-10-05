@@ -15,7 +15,7 @@ On launch the TUI runs `git pull` in the background (it shares a lock with auto-
 
 Theme: `ctrl+p` → "Change theme" previews and switches between Textual's built-in themes (Tokyo Night by default; Catppuccin, Nord, Gruvbox, Rosé Pine, Flexoki, Dracula, Solarized, light variants...). Your choice is saved locally in `.tui_settings.json`.
 
-Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. `enter` open · `f` filter (all / in progress / solved / new) · `g` git pull · `p` commit + push your work · `q` quit.
+Home screen: problem list (levels ●●○○, ◆ = pre-written levels) and a dashboard with your tier, progress toward the next step up, weakest themes, and when the next problem arrives. It also lists your pending topic requests and solved problems that are due for a redo (30+ days old). `enter` open · `f` filter (all / in progress / solved / new) · `n` request a topic for a future problem · `g` git pull · `p` commit + push your work · `r` refresh · `q` quit.
 
 Problem screen:
 
@@ -30,14 +30,19 @@ Problem screen:
 | `ctrl+t` | timed mode: start a countdown for the whole problem (default 90 minutes, CodeSignal-style); press again to stop. Results go to the History tab |
 | `a` | open `answers.md` (pre-filled with the follow-up questions) |
 | `p` | commit + push your solution, notes, answers, snapshots and progress |
+| `z` | Perf tab: profile your solution vs the reference on growing inputs: times, ratio, peak memory, the growth slope (~1 linear, ~2 quadratic) and the intended complexity |
+| `u` | coverage: highlights the lines of `solution.py` no test executes (Solution tab) |
+| `h` | hint from Claude Code (`claude` CLI): 1 a nudge, 2 the key idea, 3 an outline; max 3, no code, each lowers this problem's score by 0.1 (Hints tab, saved to `hints.md`) |
+| `f` | rate the problem (difficulty, fun, comment); also asked automatically when you finish |
+| `R` | redo a solved problem from scratch: archives your work to `attempts/attemptN/`, resets `solution.py`; History compares attempts |
 | `d` | in Snapshots: toggle full code / diff against the previous level |
 | `b` | mark the problem as broken |
 | `←` / `→` (or `[` / `]`) | previous / next tab, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
-Tabs: unlocked levels, Theory (when present), Run, Custom, Notes, Solution (your current code, read-only), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, plus timed sessions), Follow-ups (with your answers), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
+Tabs: unlocked levels, Theory (when present), Run, Perf, Custom, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your answers), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 
-Failures show a table of exactly where your output differs from the expected one (keys, indices or class-mode ops), instead of two long JSON blobs. The home dashboard has your tier, a daily streak and a 16-week activity calendar. Solved problems stay in the list; `f` filters it, and `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
+Every run shows approximate peak memory per level. Failures show a table of exactly where your output differs from the expected one (keys, indices or class-mode ops), instead of two long JSON blobs. The home dashboard has your tier, a daily streak and a 16-week activity calendar. Solved problems stay in the list; `f` filters it, and `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
 
 ## Solving from the command line
 
@@ -51,13 +56,18 @@ python runner.py problems/<id> --visible     # quick check on examples, not logg
 python runner.py problems/<id>               # full tests for your current level, logged
 # when it says "Level 2 unlocked", open level2.md and keep going
 # when complete: answer followups.md in answers.md
-git add problems/<id> progress.json && git commit -m "solve <id>" && git push
+# progress, solution, notes and snapshots are pushed automatically after each full run
 ```
 
-The runner tests your current level plus every earlier level (later changes can break earlier behaviour), prints per-level pass counts, and shows the first failing case. Push both `progress.json` and your `solution.py`: progress drives what comes next, and your code is what gets reviewed and reused in callbacks.
+The runner tests your current level plus every earlier level (later changes can break earlier behaviour), prints per-level pass counts and peak memory, and shows the first failing case. Your pushed `progress.json` drives what comes next, and your pushed code is what gets reviewed and reused in callbacks.
 
-- `--level N` runs levels 1..N regardless of progress.
+- `--level N` runs levels 1..N regardless of progress; `--no-record` runs without logging (or pushing).
+- `--profile` / `--coverage`: the TUI's `z` / `u` (combine with `--level N`).
+- `--rate 3 4 "comment"`: rate difficulty and fun (1-5).
+- `--redo`: archive a solved problem and start it again from scratch.
 - `--bad "reason"` marks a broken problem; it is excluded from your stats.
+- `python hint.py problems/<id>`: the next hint (needs the `claude` CLI).
+- `python pick_next.py --request "a rate limiter with Redis-style semantics"`: queue a topic.
 - Don't open `tests/` or `_ref/` until you're done.
 
 ## Formats
@@ -69,9 +79,13 @@ The runner tests your current level plus every earlier level (later changes can 
 
 Every problem ends with `followups.md`: ungraded design questions (scaling, failure, concurrency). Write answers in `answers.md`.
 
-## Reviews
+## Reviews, ratings, requests, hints, redos
 
-After you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming, Python idioms, feedback on your follow-up answers, and one thing to practise next.
+- **Reviews:** after you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming (using your level snapshots and notes), Python idioms, hints used, feedback on your follow-up answers, and one thing to practise next.
+- **Ratings:** two problems in a row rated easy (≤2) with good scores step the tier up early; two rated hard (≥4) hold it. Your comments go to the generator, which adapts the style.
+- **Requests:** a queued topic overrides the picker's theme for the next generated problem (tier and format still come from the picker), then it's marked used in `requests.json`.
+- **Hints** lower that problem's score by 0.1 each (max 0.3), so the difficulty ramp stays honest.
+- **Redos** never block new problems, and your stats keep the first attempt.
 
 ## Auto-push
 
@@ -79,7 +93,7 @@ Whenever `progress.json` changes (a full test run, marking a problem bad, finish
 
 ## One problem at a time
 
-A new problem is only generated once every earlier problem is fully solved (or marked broken with `b` in the TUI / `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Progress is pushed automatically after each run (see Auto-push), so the next scheduled run sees it.
+A new problem is only generated once every earlier problem is fully solved (or marked broken with `b` in the TUI / `--bad` in the CLI). Until then each scheduled run sends a short nudge about the unsolved problem instead, and still writes any pending reviews. Voluntary redos don't count as unsolved. Progress is pushed automatically after each run (see Auto-push), so the next scheduled run sees it.
 
 ## Difficulty and selection
 

@@ -7,6 +7,10 @@ Usage:
     python runner.py problems/<id> --visible    only the visible examples, not logged
     python runner.py problems/<id> --no-record  don't write progress.json
     python runner.py problems/<id> --bad "why"  mark the problem as broken (excluded from stats)
+    python runner.py problems/<id> --profile    time yours vs the reference on growing inputs
+    python runner.py problems/<id> --coverage   lines of solution.py no test executes
+    python runner.py problems/<id> --rate 3 4 "comment"   rate difficulty and fun (1-5)
+    python runner.py problems/<id> --redo       archive a solved problem and start over
 
 Your "current level" is the first level you haven't passed. Running it also re-runs
 every earlier level, since later changes can break earlier behaviour. Passing all
@@ -76,7 +80,16 @@ def _execute(meta, mod, test_input, problem_dir):
     raise ValueError(f"unknown mode {mode}")
 
 
-def _child(problem_dir, solution_path):
+def _peak_rss_kb():
+    try:
+        import resource
+    except ImportError:  # Windows
+        return None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak // 1024 if sys.platform == "darwin" else peak  # macOS reports bytes, Linux KB
+
+
+def _child(problem_dir, solution_path, coverage=False):
     sys.setrecursionlimit(100000)
     try:
         threading.stack_size(256 * 1024 * 1024)
@@ -87,8 +100,21 @@ def _child(problem_dir, solution_path):
     real_stdout = sys.stdout
     captured = io.StringIO()
     result = {}
+    lines = set()
+    target = str(Path(solution_path).resolve())
+
+    def tracer(frame, event, arg):
+        if frame.f_code.co_filename != target:
+            return None  # don't trace other files' frames line by line
+        if event == "line":
+            lines.add(frame.f_lineno)
+        return tracer
+
+    base_kb = _peak_rss_kb()
 
     def work():
+        if coverage:
+            sys.settrace(tracer)
         try:
             with contextlib.redirect_stdout(captured):
                 mod = _load_module(solution_path, "solution")
@@ -105,10 +131,18 @@ def _child(problem_dir, solution_path):
                     where = f" (line {fr.lineno})"
                     break
             result["error"] = f"{type(e).__name__}: {e}{where}"
+        finally:
+            if coverage:
+                sys.settrace(None)
 
     t = threading.Thread(target=work)
     t.start()
     t.join()
+    peak_kb = _peak_rss_kb()
+    if base_kb is not None and peak_kb is not None:
+        result["mem_kb"] = max(0, peak_kb - base_kb)
+    if coverage:
+        result["lines"] = sorted(lines)
     text = captured.getvalue()
     if text:
         result["stdout"] = text if len(text) <= STDOUT_LIMIT else text[:STDOUT_LIMIT] + "\n... (truncated)"
@@ -181,12 +215,17 @@ def first_op_mismatch(meta, got, expected):
 # --------------------------------------------------------------------------
 # running
 # --------------------------------------------------------------------------
-def run_one(problem_dir, solution_path, meta, test_input, limit=None):
-    """Execute one input in a subprocess. Returns {"out"|"error", "elapsed", "stdout", "timeout"}."""
+def run_one(problem_dir, solution_path, meta, test_input, limit=None, coverage=False):
+    """Execute one input in a subprocess.
+
+    Returns {"out"|"error", "elapsed", "stdout", "mem_kb", "timeout", ["lines" with coverage]}.
+    mem_kb is the approximate peak memory your code added (process max RSS growth).
+    """
     limit = meta["time_limit_s"] if limit is None else limit
     try:
         proc = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "--child", str(problem_dir), str(solution_path)],
+            [sys.executable, str(Path(__file__).resolve()), "--child-cov" if coverage else "--child",
+             str(problem_dir), str(solution_path)],
             input=json.dumps(test_input), capture_output=True, text=True, timeout=limit + 2,
         )
     except subprocess.TimeoutExpired:
@@ -208,8 +247,12 @@ def run_tests(problem_dir, solution_path, meta, tests, on_result=None):
     results = []
     for test in tests:
         res = run_one(problem_dir, solution_path, meta, test["input"])
-        base = {"elapsed": res.get("elapsed"), "got": res.get("out"), "stdout": res.get("stdout", "")}
-        if res.get("timeout"):
+        base = {"elapsed": res.get("elapsed"), "got": res.get("out"), "stdout": res.get("stdout", ""),
+                "mem_kb": res.get("mem_kb")}
+        mem_limit = meta.get("memory_limit_mb")
+        if mem_limit and res.get("mem_kb") is not None and res["mem_kb"] > mem_limit * 1024 and "error" not in res:
+            r = {**base, "status": "mle", "error": f"~{res['mem_kb'] / 1024:.0f} MB > {mem_limit} MB memory limit"}
+        elif res.get("timeout"):
             r = {**base, "status": "tle",
                  "error": res.get("error") or f"{res['elapsed']:.2f}s > {meta['time_limit_s']}s"}
         elif "error" in res:
@@ -248,8 +291,10 @@ def evaluate(pdir, meta, target, visible_only=False, on_level=None, on_result=No
         entry = {"level": lvl, "ok": True, "parts": []}
         for label, tests in parts:
             res = run_tests(pdir, sol, meta, tests, on_result)
+            mems = [r["mem_kb"] for r in res if r.get("mem_kb") is not None]
             part = {"label": label, "passed": sum(r["status"] == "pass" for r in res), "total": len(tests),
-                    "tle": sum(r["status"] == "tle" for r in res), "error": sum(r["status"] == "error" for r in res)}
+                    "tle": sum(r["status"] == "tle" for r in res), "error": sum(r["status"] == "error" for r in res),
+                    "mle": sum(r["status"] == "mle" for r in res), "mem_kb_max": max(mems) if mems else None}
             entry["parts"].append(part)
             if part["passed"] < part["total"]:
                 entry["ok"] = False
@@ -265,12 +310,21 @@ def evaluate(pdir, meta, target, visible_only=False, on_level=None, on_result=No
     return out
 
 
+def format_mem(kb):
+    if kb is None:
+        return "n/a"
+    return f"{kb / 1024:.1f} MB" if kb >= 1024 else "<1 MB"
+
+
 def format_level(entry):
     bits = []
     for p in entry["parts"]:
-        extra = [f"{p[k]} {k}" for k in ("tle", "error") if p[k]]
+        extra = [f"{p.get(k, 0)} {k}" for k in ("tle", "error", "mle") if p.get(k)]
         bits.append(f"{p['label']} {p['passed']}/{p['total']}" + (f" ({', '.join(extra)})" if extra else ""))
-    return f"level {entry['level']}: " + "   ".join(bits)
+    mems = [p.get("mem_kb_max") for p in entry["parts"] if p.get("mem_kb_max") is not None]
+    m = format_mem(max(mems)) if mems else None
+    mem = f"   peak mem {'' if m.startswith('<') else '~'}{m}" if m else ""
+    return f"level {entry['level']}: " + "   ".join(bits) + mem
 
 
 # --------------------------------------------------------------------------
@@ -369,12 +423,244 @@ def record_timed_session(meta, session):
     return rec
 
 
+def record_rating(meta, difficulty, fun, comment=""):
+    data = load_progress()
+    rec = _record(data, meta)
+    rec["rating"] = {"difficulty": int(difficulty), "fun": int(fun), "comment": comment.strip(),
+                     "ts": int(time.time())}
+    _save_progress(data)
+    _autosync(meta)
+    return rec
+
+
+MAX_HINTS = 3
+
+
+def record_hint(meta, pdir, level, text):
+    """Log a hint (it lowers the problem's score) and append it to hints.md."""
+    data = load_progress()
+    rec = _record(data, meta)
+    hints = rec.setdefault("hints", [])
+    n = len(hints) + 1
+    hints.append({"level": level, "n": n, "ts": int(time.time())})
+    _save_progress(data)
+    path = Path(pdir) / "hints.md"
+    head = "" if path.exists() else f"# Hints for {meta['title']}\n\nEach hint lowers this problem's score.\n"
+    with path.open("a") as f:
+        f.write(f"{head}\n## Hint {n} (level {level}, {time.strftime('%b %d %H:%M')})\n\n{text.strip()}\n")
+    _autosync(meta)
+    return n
+
+
+ATTEMPT_FILES = ("solution.py", "notes.md", "answers.md", "hints.md", "REVIEW.md")
+
+
+def start_redo(meta, pdir):
+    """Archive a solved problem's work to attempts/attemptN/ and reset it to its starting code."""
+    import shutil
+    pdir = Path(pdir)
+    data = load_progress()
+    rec = data["problems"].get(meta["id"])
+    if not rec or rec["levels_passed"] < meta["levels"]:
+        raise ValueError("only fully solved problems can be redone")
+    prev = rec.setdefault("previous_attempts", [])
+    n = len(prev) + 1
+    dest = pdir / "attempts" / f"attempt{n}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ATTEMPT_FILES:
+        if (pdir / name).exists():
+            shutil.move(str(pdir / name), str(dest / name))
+    if (pdir / "snapshots").is_dir():
+        shutil.move(str(pdir / "snapshots"), str(dest / "snapshots"))
+    shutil.copy(pdir / "_ref" / "starter.py", pdir / "solution.py")
+    summary = {k: rec.get(k) for k in ("levels_passed", "levels_total", "attempts", "first_run_ts", "level_pass_ts",
+                                        "secs_to_full_pass", "runs", "hints", "rating", "timed_sessions", "prefilled")}
+    summary["attempt"] = n
+    prev.append(summary)
+    rec.setdefault("first_attempt", summary)
+    now = int(time.time())
+    rec.update(levels_passed=0, attempts=0, first_run_ts=now, last_ts=now, level_pass_ts={}, secs_to_full_pass=None,
+               runs=[], hints=[], timed_sessions=[], redo=n + 1)
+    rec.pop("rating", None)
+    _save_progress(data)
+    _autosync(meta)
+    return n
+
+
 def mark_bad(meta, reason):
     data = load_progress()
     rec = _record(data, meta)
     rec["bad"], rec["bad_reason"] = True, reason
     _save_progress(data)
     _autosync(meta)
+
+
+# --------------------------------------------------------------------------
+# analysis: coverage and complexity profiling
+# --------------------------------------------------------------------------
+def executable_lines(source):
+    """Line numbers that hold executable code (from the compiled code objects)."""
+    import dis
+    lines = set()
+    stack = [compile(source, "solution.py", "exec")]
+    while stack:
+        code = stack.pop()
+        for _, ln in dis.findlinestarts(code):
+            if ln:
+                lines.add(ln)
+        stack.extend(c for c in code.co_consts if hasattr(c, "co_code"))
+    return lines
+
+
+def coverage(pdir, meta, target, on_test=None):
+    """Which lines of solution.py the tests for levels 1..target execute.
+
+    Uses visible, edge, small and medium tests (large ones are too slow under tracing).
+    Returns {"executable", "executed", "missed", "pct", "tests", "errors"}.
+    """
+    pdir = Path(pdir).resolve()
+    sol = pdir / "solution.py"
+    src = sol.read_text()
+    try:
+        execable = executable_lines(src)
+    except SyntaxError as e:
+        return {"error": f"solution.py doesn't compile: {e}"}
+    executed, n, errors = set(), 0, 0
+    limit = max(10, meta["time_limit_s"] * 10)
+    for lvl in range(1, target + 1):
+        suite = load_level(pdir, lvl)
+        for t in suite["visible"] + [t for t in suite["hidden"] if t.get("kind") != "large"]:
+            res = run_one(pdir, sol, meta, t["input"], limit=limit, coverage=True)
+            executed |= set(res.get("lines", []))
+            n += 1
+            errors += "error" in res
+            if on_test:
+                on_test(n)
+    missed = sorted(execable - executed)
+    pct = 100.0 * len(execable & executed) / max(1, len(execable))
+    return {"executable": sorted(execable), "executed": sorted(executed), "missed": missed, "pct": pct,
+            "tests": n, "errors": errors}
+
+
+def format_ranges(nums):
+    out, start, prev = [], None, None
+    for x in nums:
+        if start is None:
+            start = prev = x
+        elif x == prev + 1:
+            prev = x
+        else:
+            out.append(f"{start}-{prev}" if start != prev else f"{start}")
+            start = prev = x
+    if start is not None:
+        out.append(f"{start}-{prev}" if start != prev else f"{start}")
+    return ", ".join(out)
+
+
+def _slope(points):
+    """Least-squares slope of log(t) against log(n), ignoring timings below the noise floor."""
+    import math
+    pts = [(math.log(n), math.log(t)) for n, t in points if t is not None and t >= 0.004 and n > 0]
+    if len(pts) < 2:
+        return None
+    mx = sum(x for x, _ in pts) / len(pts)
+    my = sum(y for _, y in pts) / len(pts)
+    den = sum((x - mx) ** 2 for x, _ in pts)
+    return sum((x - mx) * (y - my) for x, y in pts) / den if den else None
+
+
+def classify_slope(k):
+    if k is None:
+        return "too fast to measure (all runs under a few ms)"
+    if k < 0.35:
+        return "flat: O(1) or O(log n) in this range"
+    if k < 1.3:
+        return "about linear: O(n) or O(n log n)"
+    if k < 1.75:
+        return f"between linear and quadratic (~n^{k:.1f})"
+    if k < 2.4:
+        return "about quadratic: O(n^2)"
+    return f"worse than quadratic (~n^{k:.1f})"
+
+
+def profile(pdir, meta, level, on_point=None, max_seconds=15):
+    """Time your solution and the reference on inputs of growing size (gen_tests.scaled)."""
+    pdir = Path(pdir).resolve()
+    gen = _load_module(pdir / "_ref" / "gen_tests.py", "gen_tests_profile")
+    if not hasattr(gen, "scaled"):
+        return {"error": "this problem's generator has no scaled(); profiling isn't available"}
+    import random
+    max_n = int(meta.get("profile_max_n") or 10000)
+    sizes = sorted({max(1, max_n // d) for d in (128, 64, 32, 16, 8, 4, 2, 1)})
+    rng = random.Random(f"profile/{meta['id']}/{level}")
+    points, mine_dead = [], False
+    for n in sizes:
+        inp = gen.scaled(rng, level, n)
+        best = {}
+        for who, path in (("ref", pdir / "_ref" / "reference.py"), ("mine", pdir / "solution.py")):
+            if who == "mine" and mine_dead:
+                best[who] = {"skipped": True}
+                continue
+            runs = []
+            for _ in range(2):
+                r = run_one(pdir, path, meta, inp, limit=max_seconds)
+                runs.append(r)
+                if "error" in r or (r.get("elapsed") or 0) > 0.1:
+                    break
+            ok_runs = [r for r in runs if "error" not in r and not r.get("timeout")]
+            best[who] = min(ok_runs, key=lambda r: r["elapsed"]) if ok_runs else runs[-1]
+        mine, ref = best["mine"], best["ref"]
+        point = {"n": n, "ref_t": ref.get("elapsed"), "ref_mem": ref.get("mem_kb")}
+        if mine.get("skipped"):
+            point["status"] = "skipped (previous size timed out)"
+        elif mine.get("timeout"):
+            point["status"] = f"over {max_seconds}s"
+            mine_dead = True
+        elif "error" in mine:
+            point["status"] = "error: " + mine["error"]
+            mine_dead = True
+        else:
+            point["t"], point["mem"] = mine["elapsed"], mine.get("mem_kb")
+            point["status"] = "ok" if "out" in ref and equal(mine["out"], ref["out"], meta.get("compare", "exact"),
+                                                            meta.get("mode") == "class") else "wrong answer"
+        points.append(point)
+        if on_point:
+            on_point(point)
+    k_mine = _slope([(p["n"], p.get("t")) for p in points])
+    k_ref = _slope([(p["n"], p.get("ref_t")) for p in points])
+    common = [p for p in points if p.get("t") and p.get("ref_t")]
+    ratio = common[-1]["t"] / common[-1]["ref_t"] if common else None
+    verdict = classify_slope(k_mine)
+    timed_out = next((p["n"] for p in points if p["status"].startswith("over")), None)
+    measured = sum(1 for p in points if p.get("t") is not None and p["t"] >= 0.004)
+    if timed_out:
+        verdict = (f"{classify_slope(k_mine)} over the sizes that finished; exceeded {max_seconds}s at n={timed_out}"
+                   if k_mine is not None else f"too slow to fit: exceeded {max_seconds}s at n={timed_out}")
+    elif k_mine is not None and measured < 3:
+        verdict += " (rough: few measurable sizes)"
+    return {"level": level, "points": points, "slope": k_mine, "ref_slope": k_ref,
+            "verdict": verdict, "ref_verdict": classify_slope(k_ref), "ratio": ratio,
+            "ratio_n": common[-1]["n"] if common else None,
+            "intended": (meta.get("complexity") or {}).get(str(level))}
+
+
+def format_profile(res):
+    if "error" in res:
+        return [res["error"]]
+    lines = [f"level {res['level']}: {'n':>9} {'yours':>10} {'reference':>10} {'mem':>9}  status"]
+    for p in res["points"]:
+        t = f"{p['t'] * 1000:.1f} ms" if p.get("t") is not None else "-"
+        rt = f"{p['ref_t'] * 1000:.1f} ms" if p.get("ref_t") is not None else "-"
+        lines.append(f"{'':9}{p['n']:>9} {t:>10} {rt:>10} {format_mem(p.get('mem')):>9}  {p['status']}")
+    k = res["slope"]
+    lines.append(f"yours:     {res['verdict']}" + (f" (slope {k:.2f})" if k is not None else ""))
+    rk = res["ref_slope"]
+    lines.append(f"reference: {res['ref_verdict']}" + (f" (slope {rk:.2f})" if rk is not None else ""))
+    if res.get("intended"):
+        lines.append(f"intended:  {res['intended']}")
+    if res.get("ratio"):
+        lines.append(f"at n={res['ratio_n']} yours takes {res['ratio']:.1f}x the reference's time")
+    return lines
 
 
 # --------------------------------------------------------------------------
@@ -437,8 +723,8 @@ def after_run_messages(meta, rec, consecutive, target, problem_path):
 
 
 def main():
-    if len(sys.argv) >= 4 and sys.argv[1] == "--child":
-        _child(sys.argv[2], sys.argv[3])
+    if len(sys.argv) >= 4 and sys.argv[1] in ("--child", "--child-cov"):
+        _child(sys.argv[2], sys.argv[3], coverage=sys.argv[1] == "--child-cov")
         return
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -447,6 +733,11 @@ def main():
     ap.add_argument("--visible", action="store_true")
     ap.add_argument("--no-record", action="store_true")
     ap.add_argument("--bad", metavar="REASON")
+    ap.add_argument("--profile", action="store_true", help="time your solution vs the reference on growing inputs")
+    ap.add_argument("--coverage", action="store_true", help="show lines of solution.py the tests never run")
+    ap.add_argument("--rate", nargs="+", metavar=("DIFFICULTY", "FUN"),
+                    help="rate the problem: difficulty 1-5, fun 1-5, optional comment")
+    ap.add_argument("--redo", action="store_true", help="archive a solved problem and start it again from scratch")
     args = ap.parse_args()
 
     pdir = Path(args.problem_dir).resolve()
@@ -454,7 +745,32 @@ def main():
 
     if args.bad:
         mark_bad(meta, args.bad)
-        print(f"Marked {meta['id']} as bad. Commit and push progress.json.")
+        print(f"Marked {meta['id']} as bad.")
+        return
+    if args.rate:
+        if len(args.rate) < 2 or not all(x.isdigit() and 1 <= int(x) <= 5 for x in args.rate[:2]):
+            sys.exit("usage: --rate DIFFICULTY FUN [comment...]  (both 1-5)")
+        record_rating(meta, args.rate[0], args.rate[1], " ".join(args.rate[2:]))
+        print("Thanks, rating saved.")
+        return
+    if args.redo:
+        n = start_redo(meta, pdir)
+        print(f"Archived attempt {n} to attempts/attempt{n}/ and reset solution.py. Good luck on attempt {n + 1}.")
+        return
+    if args.profile or args.coverage:
+        cur, _ = current_level(meta)
+        lvl = args.level or cur
+        if args.profile:
+            print(f"profiling level {lvl} (inputs up to n={meta.get('profile_max_n', 10000)})...")
+            res = profile(pdir, meta, lvl)
+            print("\n".join(format_profile(res)))
+        if args.coverage:
+            res = coverage(pdir, meta, lvl)
+            if "error" in res:
+                sys.exit(res["error"])
+            print(f"coverage over {res['tests']} tests (levels 1..{lvl}): {res['pct']:.0f}% of lines executed")
+            if res["missed"]:
+                print("never executed: lines " + format_ranges(res["missed"]))
         return
 
     cur, passed_before = current_level(meta)

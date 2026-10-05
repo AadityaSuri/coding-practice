@@ -2,7 +2,7 @@
 """Decide the spec for the next problem from your history in progress.json.
 
 Prints JSON with "action": "generate" (theme, tier, format, core_skill, variant_of/callback_of,
-reason, avoid_skills) or "action": "nudge" when an earlier problem is still unsolved
+reason, avoid_skills, request, recent_feedback) or "action": "nudge" when an earlier problem is still unsolved
 (REQUIRE_SOLVED_BEFORE_NEW): then no new problem is generated. It never picks problem
 text: the scheduled run writes a brand-new problem for the spec.
 
@@ -10,6 +10,7 @@ Usage:
     python pick_next.py              print the spec
     python pick_next.py --explain    also print tier state and theme weights to stderr
     python pick_next.py --seed 7     reproducible choice
+    python pick_next.py --request "a rate limiter with Redis-style semantics"   queue a topic
 
 Difficulty (a global tier, 1-5, starts at 1):
   * Ramp on a randomized cadence: the gap before each step up is drawn from
@@ -186,6 +187,14 @@ RECENT_N = 3
 # `runner.py --bad`). Until then pick() returns {"action": "nudge", ...} and the scheduled
 # run sends a reminder instead of generating.
 REQUIRE_SOLVED_BEFORE_NEW = True
+
+# Ratings (runner.py --rate / the TUI): two "easy" ratings (<= RATED_EASY) with good scores
+# step the tier up early; two "hard" ratings (>= RATED_HARD) hold the tier.
+RATED_EASY, RATED_HARD = 2, 4
+# Each hint (runner hint / TUI h) costs this much of the problem's score, capped.
+HINT_PENALTY, MAX_HINT_PENALTY = 0.1, 0.3
+# Topic requests (pick_next.py --request "..." / TUI n on the home screen).
+REQUESTS = ROOT / "requests.json"
 SCHEDULE_DAYS = (0, 2, 5)      # Mon/Wed/Sat, matching the scheduled task (used for nudge counts)
 
 # Problem formats. "build" is the default: write the system from a stub.
@@ -217,12 +226,25 @@ def load_metas():
     return metas
 
 
+def view(rec):
+    """The attempt that counts for stats: the first one (redos don't change your scores)."""
+    fa = rec.get("first_attempt")
+    return {**rec, **{k: v for k, v in fa.items() if v is not None}} if fa else rec
+
+
 def score(rec):
-    """Fraction of your levels passed within RESOLVE_DAYS of your first run.
+    """Fraction of your levels passed within RESOLVE_DAYS of your first run, minus hint penalties.
 
     Every problem gets solved eventually (new problems wait until it is), so the signal is how
-    quickly it went. Pre-written levels in extend/callback problems don't count.
+    quickly it went. Pre-written levels in extend/callback problems don't count. Each hint
+    costs HINT_PENALTY, up to MAX_HINT_PENALTY.
     """
+    rec = view(rec)
+    penalty = min(MAX_HINT_PENALTY, HINT_PENALTY * len(rec.get("hints") or []))
+    return max(0.0, _raw_score(rec) - penalty)
+
+
+def _raw_score(rec):
     pre = rec.get("prefilled", 0)
     total = max(1, rec["levels_total"] - pre)
     ts = rec.get("level_pass_ts") or {}
@@ -235,7 +257,12 @@ def score(rec):
 
 
 def resolved(rec, now):
+    rec = view(rec)
     return rec["levels_passed"] >= rec["levels_total"] or now - rec["first_run_ts"] >= RESOLVE_DAYS * 86400
+
+
+def difficulty_rating(rec):
+    return (view(rec).get("rating") or {}).get("difficulty")
 
 
 def gaps():
@@ -268,12 +295,22 @@ def tier_state(records, now):
         if rec["tier"] >= tier:
             window.append(s)
         if rec["tier"] <= tier:
-            at_tier.append(s)
-        if tier > MIN_TIER and len(at_tier) >= 2 and all(x < DROP_BELOW for x in at_tier[-2:]):
+            at_tier.append((s, difficulty_rating(rec)))
+        if tier > MIN_TIER and len(at_tier) >= 2 and all(x < DROP_BELOW for x, _ in at_tier[-2:]):
             tier -= 1
             log.append(f"{rec['id']}: down to tier {tier} (two low scores)")
             window, at_tier = [], []
             continue
+        last2 = at_tier[-2:]
+        rated_hard = len(last2) == 2 and all(d is not None and d >= RATED_HARD for _, d in last2)
+        rated_easy = len(last2) == 2 and all(d is not None and d <= RATED_EASY and x >= 0.75 for x, d in last2)
+        if rated_easy and tier < cap:
+            tier += 1
+            log.append(f"{rec['id']}: up to tier {tier} (you rated the last two easy)")
+            gap, window, at_tier = next(g), [], []
+            continue
+        if rated_hard:
+            continue  # you rated the last two hard: hold this tier a little longer
         if len(window) >= gap and tier < cap and statistics.mean(window[-gap:]) >= RAMP_GATE:
             tier += 1
             log.append(f"{rec['id']}: up to tier {tier} (mean {statistics.mean(window[-gap:]):.2f} over {gap})")
@@ -324,8 +361,8 @@ def pending_problems(metas, progress):
     out = []
     for pid in sorted(metas):
         m, r = metas[pid], progress.get(pid)
-        if r and r.get("bad"):
-            continue
+        if r and (r.get("bad") or r.get("redo")):
+            continue  # broken problems and voluntary redos never block new problems
         if r and r["levels_passed"] >= m["levels"]:
             continue
         out.append((m, r))
@@ -359,6 +396,41 @@ def nudge_spec(pend):
         "also_pending": [x[0]["id"] for x in pend[1:]],
         "reason": "new problems wait until every earlier problem is solved or marked bad",
     }
+
+
+def load_requests():
+    try:
+        return json.loads(REQUESTS.read_text()).get("requests", [])
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def pending_requests():
+    return [r for r in load_requests() if r.get("status") == "pending"]
+
+
+def add_request(text):
+    reqs = load_requests()
+    entry = {"id": f"req-{int(time.time())}", "text": text.strip(), "created": today(), "status": "pending",
+             "used_by": None}
+    reqs.append(entry)
+    REQUESTS.write_text(json.dumps({"requests": reqs}, indent=2) + "\n")
+    try:
+        import autosync
+        autosync.trigger([REQUESTS])
+    except Exception:  # noqa: BLE001
+        pass
+    return entry
+
+
+def recent_feedback(records, metas, n=5):
+    rated = sorted((r for r in records if view(r).get("rating")), key=lambda r: view(r)["rating"]["ts"], reverse=True)
+    out = []
+    for r in rated[:n]:
+        rt = view(r)["rating"]
+        out.append({"problem": r["id"], "title": metas.get(r["id"], {}).get("title", r["id"]), "theme": r["theme"],
+                    "difficulty": rt["difficulty"], "fun": rt["fun"], "comment": rt.get("comment", "")})
+    return out
 
 
 def pick(rng, explain=False):
@@ -427,6 +499,11 @@ def pick(rng, explain=False):
     if explain and cap < MAX_TIER:
         out_lines.insert(1, f"  early-months ceiling: tier <= {cap} today ({TIER_CAPS})")
     spec["action"] = "generate"
+    reqs = pending_requests()
+    if reqs:
+        spec["request"] = {"id": reqs[0]["id"], "text": reqs[0]["text"]}
+        spec["reason"] += "; your topic request takes priority over the theme"
+    spec["recent_feedback"] = recent_feedback(records, metas)
     spec["theme_brief"] = THEMES[spec["theme"]]
     spec["core_skill"], skill_lines = pick_skill(rng, records, metas, ordered, spec["tier"], now)
     if explain:
@@ -460,7 +537,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--explain", action="store_true")
     ap.add_argument("--seed", type=int)
+    ap.add_argument("--request", metavar="TEXT", help="queue a topic request for the next generated problem")
     args = ap.parse_args()
+    if args.request:
+        e = add_request(args.request)
+        print(f"Queued request {e['id']}: {e['text']}")
+        return
     spec, table = pick(random.Random(args.seed), args.explain)
     if args.explain:
         print(table, file=sys.stderr)

@@ -10,7 +10,10 @@ Exit code 0 only if every check passes:
   4. starting solution.py behaves as its format requires: build stub fails level 1 cleanly;
      bug-squash passes level-1 examples but fails in every level; extend/callback code passes
      the prefilled levels and fails the next one
-  also: single-file size cap, followups.md, THEORY.md when meta.theory, starter copy in _ref/
+  6. TUI support: gen_tests.valid() returns False (never raises) on malformed custom input;
+     gen_tests.scaled(rng, level, n) produces valid inputs and the reference handles profile_max_n
+  also: single-file size cap, followups.md, THEORY.md (+ diagrams) when meta.theory, starter copy in _ref/,
+        complexity per level, profile_max_n, optional memory_limit_mb
   5. from meta.efficiency_level on, the naive brute times out on most large tests
      (and never gives wrong answers), so efficiency genuinely matters there
 Warnings (don't block): efficiency_level null; most expected outputs identical.
@@ -34,7 +37,8 @@ CROSS_CHECK_SECONDS = 120
 MIN_PER_LEVEL = 300
 MAX_LEVEL_BYTES = 4_000_000
 REQUIRED_META = ["id", "title", "theme", "tier", "levels", "format", "prefilled_levels", "theory", "mode", "entry",
-                 "time_limit_s", "compare", "summary", "skills", "created", "variant_of"]
+                 "time_limit_s", "compare", "summary", "skills", "created", "variant_of", "efficiency_level",
+                 "profile_max_n", "complexity"]
 FORMATS = ("build", "bug-squash", "extend", "callback")
 MAX_LINES, WARN_LINES = 450, 320   # single-file scope: non-blank lines in reference.py / solution.py
 
@@ -115,6 +119,14 @@ def check_layout(pdir):
         fail("meta.json missing 'efficiency_level' (int level, or null with a reason in the final reply)")
     elif eff is not None and eff not in range(2, meta["levels"] + 1):
         fail("efficiency_level must be between 2 and levels")
+    if not isinstance(meta.get("complexity"), dict) or \
+            sorted(meta["complexity"]) != [str(i) for i in range(1, meta["levels"] + 1)]:
+        fail('complexity must map every level ("1".."N") to the intended time complexity, e.g. "O(n log n)"')
+    if not isinstance(meta.get("profile_max_n"), int) or meta["profile_max_n"] < 64:
+        fail("profile_max_n must be an int >= 64 (the largest n the profiler feeds gen_tests.scaled)")
+    if meta.get("memory_limit_mb") is not None and not (isinstance(meta["memory_limit_mb"], int)
+                                                         and meta["memory_limit_mb"] >= 64):
+        fail("memory_limit_mb, if set, must be an int >= 64")
     if not 0.5 <= meta["time_limit_s"] <= 10:
         fail("time_limit_s must be in [0.5, 10]")
     fmt = meta["format"]
@@ -281,6 +293,43 @@ def stub_check(pdir, meta):
             ok(f"starting code passes levels 1..{pre} and fails level {pre + 1}")
 
 
+def check_tui_support(pdir, meta):
+    """Custom input and the profiler call gen_tests directly with user-made inputs."""
+    gen = runner._load_module(pdir / "_ref/gen_tests.py", "gen_tests_tui_check")
+    junk = [None, [], {}, "x", 42, [[]], [None], [[], [], [], [], [], []], [{"a": 1}]]
+    for level in range(1, meta["levels"] + 1):
+        for j in junk:
+            try:
+                v = gen.valid(j, level)
+            except Exception as e:  # noqa: BLE001
+                fail(f"gen_tests.valid({j!r}, {level}) raised {type(e).__name__}; it must return False for "
+                     f"malformed input (users type custom inputs in the TUI)")
+                return
+            if v is True:
+                warn(f"gen_tests.valid({j!r}, {level}) returned True; double-check it rejects malformed input")
+    if not hasattr(gen, "scaled"):
+        fail("gen_tests.py must define scaled(rng, level, n) for the complexity profiler")
+        return
+    import random
+    rng = random.Random(1)
+    for level in range(1, meta["levels"] + 1):
+        for n in (16, 128, min(1024, meta["profile_max_n"])):
+            inp = gen.scaled(rng, level, n)
+            if not gen.valid(json.loads(json.dumps(inp)), level):
+                fail(f"gen_tests.scaled(rng, {level}, {n}) produced an input that valid() rejects")
+                return
+    top = meta.get("efficiency_level") or meta["levels"]
+    big = gen.scaled(rng, top, meta["profile_max_n"])
+    r = runner.run_one(pdir, pdir / "_ref/reference.py", meta, big, limit=30)
+    if "error" in r:
+        fail(f"reference fails on scaled(level {top}, n={meta['profile_max_n']}): {r['error']}")
+    elif r["elapsed"] > 5:
+        fail(f"reference takes {r['elapsed']:.1f}s at profile_max_n; lower profile_max_n so profiling stays quick")
+    else:
+        ok(f"custom-input validation is robust; scaled() works up to n={meta['profile_max_n']} "
+           f"(reference {r['elapsed'] * 1000:.0f} ms at level {top})")
+
+
 def brute_on_large(pdir, meta):
     """From efficiency_level on, the naive approach (brute) must time out on most large tests."""
     eff = meta.get("efficiency_level")
@@ -319,6 +368,8 @@ def main():
         stub_check(pdir, meta)
     if not errors:
         brute_on_large(pdir, meta)
+    if not errors:
+        check_tui_support(pdir, meta)
     print()
     if errors:
         print(f"VALIDATION FAILED ({len(errors)} error(s))")

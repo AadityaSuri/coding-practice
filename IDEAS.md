@@ -2,7 +2,7 @@
 
 Scenario seeds for future problems, collected from public write-ups of practical, LLD and progressive coding rounds. They are inspiration only: problems must use their own scenario, wording and parameters, never a reproduction of a reported question.
 
-The scheduled run appends new seeds after its research step and marks a seed `(used: <problem id>)` when a problem draws on it. Format: `- [theme] scenario seed — mechanisms — source`
+The scheduled run appends new seeds after its research step and marks a seed `(used: <problem id>)` when a problem draws on it. Format: `- [theme] scenario seed — mechanisms — source`, where `theme` is a key of `THEMES` in `pick_next.py` and mechanisms use `SKILLS` tags where one fits.
 
 ## Seeds
 

@@ -337,3 +337,11 @@ def large(rng, level):
     return _build(rng, level, n_users=6000, max_subs=4, max_changes=6, n_products=len(PRODUCTS),
                   max_tiers=6, cap_scale=200_000, n_usage=20000 if level < 4 else 14000, max_units=1_000_000,
                   usage_only_users=1000)
+
+
+def scaled(rng, level, n):
+    """An input with roughly n records in total, for the complexity profiler."""
+    users = max(1, n // 6)
+    return _build(rng, level, n_users=users, max_subs=3, max_changes=4, n_products=min(len(PRODUCTS), 5),
+                  max_tiers=5, cap_scale=50_000, n_usage=max(1, n // 2), max_units=20_000,
+                  usage_only_users=max(1, users // 10))
