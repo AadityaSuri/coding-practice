@@ -26,6 +26,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -47,6 +48,50 @@ def _load_module(path, name):
     sys.path.insert(0, str(Path(path).parent))
     spec.loader.exec_module(mod)
     return mod
+
+
+class _PrintCapture(io.StringIO):
+    """Captures print() output; also copies it to a file so it survives the process being killed (timeouts)."""
+
+    def __init__(self, path=None):
+        super().__init__()
+        self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) if path else None
+        self.copied = 0
+
+    def write(self, s):
+        if self.fd is not None and self.copied < STDOUT_LIMIT:
+            chunk = s[:STDOUT_LIMIT - self.copied]
+            os.write(self.fd, chunk.encode("utf-8", "replace"))
+            self.copied += len(chunk)
+        return super().write(s)
+
+
+def _solution_frames(e, tb, solution_path):
+    """The traceback frames inside the solution file, outermost first: [{line, func, code}]."""
+    target = Path(solution_path).resolve()
+
+    def same(f):
+        try:
+            return f and Path(f).resolve() == target
+        except OSError:
+            return False
+    frames = [{"line": fr.lineno, "func": fr.name, "code": (fr.line or "").strip()}
+              for fr in tb if same(fr.filename)]
+    if isinstance(e, SyntaxError) and same(e.filename) and e.lineno:
+        frames.append({"line": e.lineno, "func": "<module>", "code": (e.text or "").strip()})
+    if len(frames) > 12:                     # deep recursion: keep both ends
+        frames = frames[:3] + [{"skipped": len(frames) - 10}] + frames[-7:]
+    return frames
+
+
+def format_trace(trace):
+    out = []
+    for fr in trace:
+        if "skipped" in fr:
+            out.append(f"... {fr['skipped']} more frames ...")
+        else:
+            out.append(f"line {fr['line']} in {fr['func']}: {fr['code']}")
+    return out
 
 
 def _execute(meta, mod, test_input, problem_dir):
@@ -99,7 +144,7 @@ def _child(problem_dir, solution_path, coverage=False):
     meta = json.loads((Path(problem_dir) / "meta.json").read_text())
     test_input = json.loads(sys.stdin.read())
     real_stdout = sys.stdout
-    captured = io.StringIO()
+    captured = _PrintCapture(os.environ.get("PRACTICE_PRINTS"))
     result = {}
     lines = set()
     target = str(Path(solution_path).resolve())
@@ -132,6 +177,7 @@ def _child(problem_dir, solution_path, coverage=False):
                     where = f" (line {fr.lineno})"
                     break
             result["error"] = f"{type(e).__name__}: {e}{where}"
+            result["trace"] = _solution_frames(e, tb, solution_path)
         finally:
             if coverage:
                 sys.settrace(None)
@@ -223,14 +269,27 @@ def run_one(problem_dir, solution_path, meta, test_input, limit=None, coverage=F
     mem_kb is the approximate peak memory your code added (process max RSS growth).
     """
     limit = meta["time_limit_s"] if limit is None else limit
+    import tempfile
+    fd, prints = tempfile.mkstemp(prefix="practice-prints-")
+    os.close(fd)
     try:
         proc = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--child-cov" if coverage else "--child",
              str(problem_dir), str(solution_path)],
             input=json.dumps(test_input), capture_output=True, text=True, timeout=limit + 2,
+            env={**os.environ, "PRACTICE_PRINTS": prints},
         )
     except subprocess.TimeoutExpired:
-        return {"error": f"killed after {limit + 2:.0f}s", "timeout": True, "elapsed": None}
+        res = {"error": f"killed after {limit + 2:.0f}s", "timeout": True, "elapsed": None}
+        text = Path(prints).read_text(errors="replace")
+        if text:
+            res["stdout"] = text + ("\n... (truncated)" if len(text) >= STDOUT_LIMIT else "")
+        return res
+    finally:
+        try:
+            os.unlink(prints)
+        except OSError:
+            pass
     try:
         res = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -249,6 +308,7 @@ def run_tests(problem_dir, solution_path, meta, tests, on_result=None):
     for test in tests:
         res = run_one(problem_dir, solution_path, meta, test["input"])
         base = {"elapsed": res.get("elapsed"), "got": res.get("out"), "stdout": res.get("stdout", ""),
+                "trace": res.get("trace") or [],
                 "mem_kb": res.get("mem_kb")}
         mem_limit = meta.get("memory_limit_mb")
         if mem_limit and res.get("mem_kb") is not None and res["mem_kb"] > mem_limit * 1024 and "error" not in res:
@@ -680,6 +740,9 @@ def format_failure(meta, level, label, idx, test, r):
     lines = [f"first failure: level {level} {label} #{idx + 1} [{r['status']}]"]
     if r["error"]:
         lines.append(f"  detail:   {r['error']}")
+    if r.get("trace"):
+        lines.append("  traceback (solution.py, innermost last):")
+        lines += ["    " + ln for ln in format_trace(r["trace"])]
     if meta.get("mode") == "class" and r["status"] == "fail" and isinstance(r["got"], list):
         ops, exp, got = test["input"], test["expected"], r["got"]
         bad = first_op_mismatch(meta, got, exp)
@@ -700,7 +763,10 @@ def format_failure(meta, level, label, idx, test, r):
             lines.append(f"  expected: {short(test['expected'])}")
     if r.get("stdout"):
         lines.append("  your prints:")
-        lines += ["    " + ln for ln in r["stdout"].rstrip().splitlines()[:20]]
+        printed = r["stdout"].rstrip().splitlines()
+        lines += ["    " + ln for ln in printed[:40]]
+        if len(printed) > 40:
+            lines.append(f"    ... {len(printed) - 40} more lines")
     return "\n".join(lines)
 
 

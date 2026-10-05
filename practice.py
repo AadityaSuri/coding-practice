@@ -44,6 +44,7 @@ import hint
 import interview
 import repair
 import pick_next
+import repl
 import runner
 
 ROOT = Path(__file__).resolve().parent
@@ -127,7 +128,7 @@ FONT = {  # 3-row block font for the banner
 }
 
 
-DEFAULT_RIGHT = ["run", "perf", "custom", "solution", "snapshots", "history"]
+DEFAULT_RIGHT = ["run", "perf", "custom", "repl", "solution", "snapshots", "history"]
 
 
 def load_layout(width=120):
@@ -195,6 +196,30 @@ def list_problems():
     return out
 
 
+def level_name(pdir, lv):
+    """The level's own name from its heading ("# Level 2 of 4 — Mid-month plan changes"), or ""."""
+    try:
+        with open(Path(pdir) / f"level{lv}.md") as f:
+            head = f.readline().lstrip("# ").strip()
+    except OSError:
+        return ""
+    for dash in (" — ", " - ", ": "):
+        if dash in head:
+            name = head.rsplit(dash, 1)[1].strip()
+            return "" if name.lower().startswith("level ") else name
+    return ""
+
+
+def ago(ts):
+    d = int(time.time() - ts)
+    if d < 90:
+        return "just now"
+    for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
+        if d >= n:
+            return f"{d // n}{unit} ago"
+    return "just now"
+
+
 def level_dots(meta, rec):
     passed = rec["levels_passed"] if rec else 0
     pre = meta.get("prefilled_levels", 0)
@@ -249,16 +274,18 @@ def short(x, limit=120):
     return s if len(s) <= limit else s[:limit] + "…"
 
 
-def open_in_editor(path):
-    """Open the repo folder + file in VS Code (so workspace settings apply). Returns error text or None."""
+def open_in_editor(path, line=None):
+    """Open the repo folder + file in VS Code (so workspace settings apply), optionally at a line.
+    Returns error text or None."""
     path = Path(path)
+    target = f"{path}:{line}" if line else str(path)
     devnull = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     custom = os.environ.get("PRACTICE_EDITOR")
     try:
         if custom:
             subprocess.Popen(shlex.split(custom) + [str(path)], **devnull)
         elif shutil.which("code"):
-            subprocess.Popen(["code", str(ROOT), "-g", str(path)], **devnull)
+            subprocess.Popen(["code", str(ROOT), "-g", target], **devnull)
         elif platform.system() == "Darwin":
             subprocess.Popen(["open", "-a", "Visual Studio Code", str(ROOT), str(path)], **devnull)
         else:
@@ -509,6 +536,23 @@ KEY_NAMES = {"escape": "esc", "ctrl+r": "^r", "ctrl+t": "^t", "question_mark": "
              "shift+left": "shift+←", "shift+right": "shift+→"}
 
 
+def trace_lines(trace, indent="  "):
+    """Traceback frames inside solution.py as clickable lines (innermost last)."""
+    out = [f"{indent}[{DIM}]traceback in solution.py (click a line; E jumps to the last):[/]"]
+    for fr in trace:
+        if "skipped" in fr:
+            out.append(f"{indent}  [{DIM}]... {fr['skipped']} more frames (recursion) ...[/]")
+            continue
+        out.append(f"{indent}  [@click=screen.goto_line({int(fr['line'])})][b {C2} underline]line {fr['line']}[/][/]"
+                   f" [{DIM}]in {escape(fr['func'])}[/]  {escape(fr['code'])}")
+    return out
+
+
+def innermost_line(trace):
+    lines = [fr["line"] for fr in trace or [] if "line" in fr]
+    return lines[-1] if lines else None
+
+
 def key_name(key):
     return KEY_NAMES.get(key.split(",")[0], key.split(",")[0])
 
@@ -531,13 +575,26 @@ class KeyBar(Static):
 
     def refresh_keys(self):
         self.items = []
-        for b in self.screen.BINDINGS:
-            if not b.show or b.action in self.hide:
-                continue
-            action = b.action if b.action.startswith("app.") else f"screen.{b.action}"
-            key, desc = key_name(b.key), b.description
-            self.items.append((len(key) + 1 + len(desc),
-                               f"[@click={action}][b {C2}]{escape(key)}[/] {escape(desc)}[/]"))
+        groups = getattr(self.screen, "KEY_GROUPS", None)
+        by_action = {b.action: b for b in self.screen.BINDINGS}
+        if not groups:
+            groups = [("", [(b.action, b.description) for b in self.screen.BINDINGS if b.show])]
+        for gi, (group, entries) in enumerate(groups):
+            first = True
+            for act, label in entries:
+                b = by_action.get(act)
+                if b is None or act in self.hide:
+                    continue
+                action = act if act.startswith("app.") else f"screen.{act}"
+                key = key_name(b.key)
+                n, markup = len(key) + 1 + len(label), \
+                    f"[@click={action}][b {C2}]{escape(key)}[/] {escape(label)}[/]"
+                if first and group:              # the group's label sticks to its first key
+                    n += len(group) + 1
+                    n += 2
+                    markup = f"[b {BG} on {DIM}] {group.upper()} [/] " + markup
+                self.items.append((n, markup, first and gi > 0))
+                first = False
         self.pack()
 
     def on_resize(self, event):
@@ -548,18 +605,20 @@ class KeyBar(Static):
         if not getattr(self, "items", None):
             return
         width = max(20, (self.size.width or self.app.size.width) - 2)
-        sep, sep_len = f" [{DIM}]·[/] ", 3
-        lines, cur, cur_len = [], [], 0
-        for n, markup in self.items:
-            add = n if not cur else n + sep_len
-            if cur and cur_len + add > width:
-                lines.append(sep.join(cur))
-                cur, cur_len = [], 0
-                add = n
-            cur.append(markup)
-            cur_len += add
+        sep, gsep = f" [{FAINT}]·[/] ", f"  [{FAINT}]│[/]  "
+        lines, cur, cur_len = [], "", 0
+        for n, markup, new_group in self.items:
+            joiner, jlen = (gsep, 5) if new_group else (sep, 3)
+            if cur and cur_len + jlen + n > width:
+                lines.append(cur)
+                cur, cur_len = "", 0
+            if cur:
+                cur += joiner
+                cur_len += jlen
+            cur += markup
+            cur_len += n
         if cur:
-            lines.append(sep.join(cur))
+            lines.append(cur)
         self.update("\n".join(lines))
 
 
@@ -636,6 +695,19 @@ class DoctorModal(ModalScreen):
         verdict = (f"[b {BAD}]Something needs fixing (✗ above).[/]" if doctor.FAIL in worst else
                    f"[b {WARN}]Working, with warnings.[/]" if doctor.WARN in worst else f"[b {OK}]All good.[/]")
         self.app.call_from_thread(self.query_one("#doctor-title", Label).update, f"[b {C1}]Doctor[/]  {verdict}")
+
+
+class ReplInput(Input):
+    """The REPL's input line: up/down walk the history, ctrl+c interrupts (or drops an unfinished statement)."""
+    BINDINGS = [Binding("up", "history(-1)", "Previous", show=False),
+                Binding("down", "history(1)", "Next", show=False),
+                Binding("ctrl+c", "interrupt", "Interrupt", show=False)]
+
+    def action_history(self, step):
+        self.screen.repl_history_step(step)
+
+    def action_interrupt(self):
+        self.screen.repl_interrupt()
 
 
 class SnapBox(Horizontal):
@@ -773,7 +845,10 @@ class HomeScreen(Screen):
         yield Header(show_clock=True)
         yield Static(banner(), id="banner")
         with Horizontal(id="home-body"):
-            yield DataTable(id="problems", cursor_type="row", zebra_stripes=True)
+            with Vertical(id="home-left"):
+                yield DataTable(id="problems", cursor_type="row", zebra_stripes=True)
+                with VerticalScroll(id="detail-wrap"):
+                    yield Static(id="detail")
             with VerticalScroll(id="dash-wrap"):
                 yield Static(id="dash")
         yield KeyBar(id="keybar")
@@ -849,8 +924,8 @@ class HomeScreen(Screen):
             f"  [{C2}]{done}[/] solved · [{C1}]{started - done}[/] in progress · {len(problems)} total",
             f"  [{C2}]{levels_done}[/] levels passed · [{C2}]{attempts}[/] test runs",
             self.sync_line(),
-            f"  [{DIM}]VS Code autocomplete:[/] " + (f"[{OK}]on[/]" if completions_enabled() else f"[{C2}]off[/]")
-            + f" [{DIM}](a to toggle · AI always off)[/]",
+            f"  [{DIM}]autocomplete[/] " + (f"[{OK}]on[/]" if completions_enabled() else f"[{C2}]off[/]")
+            + f" [{DIM}](a) · AI off[/]",
             "",
             h("Next problem"),
         ]
@@ -860,7 +935,8 @@ class HomeScreen(Screen):
             m, _ = pend[0]
             lines.append(f"  [{WARN}]on hold[/] until you solve [b]{escape(m['title'])}[/]")
             if nxt:
-                lines.append(f"  [{DIM}](broken? report it with b) · next check {nxt:%a %b %d, %H:%M}[/]")
+                lines.append(f"  [{DIM}]next check {nxt:%a %b %d, %H:%M}[/]")
+            lines.append(f"  [{DIM}](broken? open it and press b)[/]")
         else:
             lines.append(f"  [{OK}]{nxt:%a %b %d, %H:%M}[/]" if nxt else "  (schedule unknown)")
         counts = activity_by_day(progress)
@@ -913,6 +989,63 @@ class HomeScreen(Screen):
 
     def on_data_table_row_selected(self, event):
         self.app.push_screen(ProblemScreen(PROBLEMS / event.row_key.value))
+
+    def on_data_table_row_highlighted(self, event):
+        if event.row_key is not None and event.row_key.value:
+            self.show_detail(PROBLEMS / event.row_key.value)
+
+    def show_detail(self, pdir):
+        """The highlighted problem: its levels with names and results, recent activity, what's next."""
+        try:
+            meta = runner.load_meta(pdir)
+        except (OSError, ValueError):
+            return
+        rec = runner.problem_record(meta)
+        st = status_of(meta, rec)
+        cur, passed = runner.current_level(meta)
+        last = (rec or {}).get("runs", [])
+        last_levels = last[-1]["levels"] if last else []
+        pass_ts = (rec or {}).get("level_pass_ts") or {}
+        lines = [f"[b {C1}]{escape(meta['title'])}[/]",
+                 f"[{C2}]{meta['theme']}[/] [{FAINT}]·[/] [{HI}]tier {meta['tier']}[/] [{FAINT}]·[/] "
+                 f"[{C2}]{meta.get('format', 'build')}[/] [{FAINT}]·[/] [{DIM}]{meta['levels']} levels, "
+                 f"{meta['time_limit_s']}s per test[/]", ""]
+        pre = meta.get("prefilled_levels", 0)
+        for lv in range(1, meta["levels"] + 1):
+            name = level_name(pdir, lv)
+            if lv <= max(passed, pre):
+                when = pass_ts.get(str(lv))
+                icon = f"[{OK}]{'◆' if lv <= pre else '✓'}[/]"
+                info = "pre-written" if lv <= pre else (f"passed {datetime.datetime.fromtimestamp(when):%b %d}"
+                                                        if when else "passed")
+            elif lv == cur and st != "new":
+                icon = f"[b {HI}]▸[/]"
+                got = last_levels[lv - 1] if len(last_levels) >= lv else None
+                info = f"in progress · last run {got[0]}/{got[1]} tests" if got else "in progress"
+            else:
+                icon, info = f"[{DIM}]○[/]", ("next" if lv == cur else "locked")
+            lines.append(f"  {icon} [b]Lv{lv}[/]  {escape(name) if name and lv <= max(cur, passed) else ''}"
+                         f"  [{DIM}]{info}[/]")
+        lines.append("")
+        facts = []
+        if rec:
+            facts.append(f"{rec['attempts']} runs")
+            facts.append(f"last run {ago(rec.get('last_ts') or rec['first_run_ts'])}")
+            if rec.get("hints"):
+                facts.append(f"{len(rec['hints'])} hint{'s' if len(rec['hints']) != 1 else ''}")
+            if rec.get("rating"):
+                facts.append(f"rated {rec['rating'].get('difficulty', '?')}/5 difficulty")
+        else:
+            facts.append("not started")
+        lines.append(f"[{DIM}]{' · '.join(facts)}[/]")
+        extras = [name for name, f in (("Theory", "THEORY.md"), ("clarifying questions", None),
+                                       ("Review", "REVIEW.md")) if (f and (pdir / f).exists())
+                  or (f is None and meta.get("clarify"))]
+        if extras:
+            lines.append(f"[{DIM}]has:[/] " + ", ".join(f"[{C2}]{x}[/]" for x in extras))
+        action = {"new": "start it", "done": "review it, or R inside to redo it"}.get(st, f"continue Lv{cur}")
+        lines += ["", f"[b {C2}]enter[/] [{DIM}]to {action}[/]"]
+        self.query_one("#detail", Static).update("\n".join(lines))
 
     def action_open(self):
         d = self.selected_dir()
@@ -969,7 +1102,10 @@ class ProblemScreen(Screen):
         Binding("p", "push", "Push"),
         Binding("D", "app.doctor", "Doctor"),
         Binding("question_mark", "help", "All keys"),
+        Binding("E", "jump_error", "Jump to error"),
+        Binding("r", "focus_repl", "REPL"),
         Binding("vertical_line", "toggle_split", "Split view on/off"),
+        Binding("M", "maximize", "Maximize pane"),
         Binding("m", "move_tab", "Move tab to other pane"),
         Binding("s", "switch_side", "Switch pane"),
         Binding("shift+left", "reorder(-1)", "Move tab left", show=False, priority=True),
@@ -990,6 +1126,17 @@ class ProblemScreen(Screen):
         Binding("pageup", "scroll_pane(-20)", "Scroll a page", show=False),
     ]
 
+    KEY_GROUPS = [
+        ("run", [("test", "test"), ("test_level", "this level"), ("visible", "examples"), ("custom", "run custom"),
+                 ("copy_fail", "copy fail")]),
+        ("debug", [("jump_error", "error"), ("focus_repl", "repl"), ("goto_custom", "custom"), ("profile", "profile"),
+                   ("coverage", "coverage")]),
+        ("help", [("hint", "hint"), ("ask", "ask"), ("interview", "interview")]),
+        ("view", [("toggle_split", "split"), ("maximize", "max"), ("move_tab", "move tab"), ("switch_side", "pane")]),
+        ("", [("edit", "edit"), ("notes", "notes"), ("timer", "timer"), ("push", "push"), ("rate", "rate"),
+              ("redo", "redo"), ("report", "report"), ("app.doctor", "doctor"), ("help", "keys")]),
+    ]
+
     def __init__(self, pdir):
         super().__init__()
         self.pdir = Path(pdir).resolve()
@@ -1005,10 +1152,16 @@ class ProblemScreen(Screen):
         self.sel_level = None      # level tab last viewed; T, z and u act on it
         self.visible_status = {}   # level -> [status of each visible example] from the last run
         self.pane_layout = load_layout(self.app.size.width)
-        self.logs = {"run": [], "perf": [], "custom": []}   # replayed when panes are rebuilt
+        self.logs = {"run": [], "perf": [], "custom": [], "repl": []}   # replayed when panes are rebuilt
         self.active = {}           # side -> active pane id
         self.focus_side = "left"
         self.custom_text = None
+        self.error_at = None       # {"line", "source"}: where the last run's error was raised in solution.py
+        self.pane_maxed = False
+        self.repl = repl.Repl(self.pdir)
+        self.repl_history, self.repl_hist_idx = [], 0
+        self.repl_more = False
+        self.repl_busy = False
         self.stale_logs = set()    # logs written while hidden, re-wrapped when shown
 
     # ---- layout
@@ -1020,7 +1173,7 @@ class ProblemScreen(Screen):
         ids.append("tests")
         if self.meta.get("clarify"):
             ids.append("interviewer")
-        ids += ["run", "perf", "custom", "notes", "solution", "snapshots", "history"]
+        ids += ["run", "perf", "custom", "repl", "notes", "solution", "snapshots", "history"]
         if (self.pdir / "followups.md").exists():
             ids.append("followups")
         if (self.pdir / "hints.md").exists():
@@ -1089,6 +1242,13 @@ class ProblemScreen(Screen):
                 Horizontal(Button("▶ Run  ctrl+r", id="run-custom", variant="primary"),
                            Button("Load example  n", id="load-example"), id="custom-buttons"),
                 RichLog(id="custom-log", wrap=True, markup=True, min_width=30), id="custom-box"), id="custom")
+        if pid == "repl":
+            return TabPane("REPL", Vertical(
+                RichLog(id="repl-log", wrap=True, markup=True, min_width=30),
+                Horizontal(Label(">>>", id="repl-prompt"),
+                           ReplInput(placeholder="Python with your solution loaded · ↑↓ history · ctrl+c interrupt · esc leave",
+                                     id="repl-input"), id="repl-line"),
+                id="repl-box"), id="repl")
         if pid == "notes":
             return TabPane("Notes", VerticalScroll(Markdown(id="notes-md")), id="notes")
         if pid == "solution":
@@ -1210,6 +1370,9 @@ class ProblemScreen(Screen):
             want = self.active.get(self.side_name(tc))
             if want and tc.query(f"TabPane#{want}"):
                 tc.active = want
+        self.update_repl_prompt()
+        if self.pane_maxed:
+            self.apply_maximize()
 
     def replay_logs(self, names=None):
         for name, items in self.logs.items():
@@ -1291,8 +1454,170 @@ class ProblemScreen(Screen):
             self.notify("Split view is off (| turns it on).")
             return
         other = "right" if self.side_name(self.current_tabbed()) == "left" else "left"
+        if self.pane_maxed:
+            tcs[other].display = True
         tcs[other].query_one(Tabs).focus()
         self.focus_side = other
+        if self.pane_maxed:
+            self.call_after_refresh(self.apply_maximize)
+
+    def action_view_level(self, lv):
+        self.show_tab(f"level-{int(lv)}")
+
+    # ---- errors
+    def set_error(self, trace):
+        line = innermost_line(trace)
+        if line is None:
+            self.error_at = None
+        else:
+            try:
+                src = (self.pdir / "solution.py").read_text()
+            except OSError:
+                src = ""
+            self.error_at = {"line": line, "source": src}
+        if self.query("#solution-code"):
+            self.refresh_solution()
+        self.update_status()
+
+    def action_goto_line(self, line):
+        line = int(line)
+        err = open_in_editor(self.pdir / "solution.py", line)
+        try:
+            src = (self.pdir / "solution.py").read_text()
+        except OSError:
+            src = ""
+        self.error_at = {"line": line, "source": src}
+        self.update_status()
+        self.show_tab("solution", focus=False)
+        self.refresh_solution()
+        self.call_after_refresh(self.scroll_solution_to, line)
+        self.notify(err or f"Opened solution.py at line {line} in VS Code.", severity="error" if err else "information",
+                    timeout=3)
+
+    def action_jump_error(self):
+        if self.error_at:
+            self.action_goto_line(self.error_at["line"])
+        else:
+            self.notify("No error with a traceback in your last run.")
+
+    def scroll_solution_to(self, line):
+        """Scroll the Solution tab so `line` is near the top (accounting for wrapped lines)."""
+        if not self.query("#solution-code"):
+            return
+        code = self.query_one("#solution-code", Static)
+        scroller = code.parent
+        src = (self.pdir / "solution.py").read_text().splitlines()
+        avail = max(10, code.size.width - len(str(len(src))) - 3)
+        rows = sum(max(1, -(-len(ln.expandtabs(4)) // avail)) for ln in src[:max(0, line - 4)])
+        scroller.scroll_to(y=code.region.y - scroller.region.y + scroller.scroll_y + rows, animate=False)
+
+    # ---- maximize
+    def action_maximize(self):
+        self.pane_maxed = not self.pane_maxed
+        self.apply_maximize()
+        if self.pane_maxed:
+            self.notify("Pane maximized: M restores" + (", s switches pane" if self.query("#tabs-right") else ""),
+                        timeout=3)
+
+    def apply_maximize(self):
+        cur = self.current_tabbed()
+        for tc in self.tabbeds():
+            tc.display = not self.pane_maxed or tc is cur
+        for d in self.query(Divider):
+            d.display = not self.pane_maxed
+        self.query_one("#status").display = not self.pane_maxed
+        if self.pane_maxed:
+            cur.styles.width = "1fr"
+        elif self.query("#tabs-right"):
+            self.set_split(self.pane_layout["left_pct"], save=False)
+        self.call_after_refresh(self.replay_logs)
+
+    # ---- REPL
+    def action_focus_repl(self):
+        self.show_tab("repl", focus=False)
+        self.query_one("#repl-input", ReplInput).focus()
+        if not self.repl.alive() and not self.repl_busy:
+            self.repl_run(None)
+
+    def on_input_submitted(self, event):
+        if event.input.id != "repl-input":
+            return
+        if self.repl_busy:
+            self.notify("Still running: ctrl+c interrupts.")
+            return
+        src = event.value
+        event.input.value = ""
+        if src.strip():
+            self.repl_history.append(src)
+        self.repl_hist_idx = len(self.repl_history)
+        self.log_write("repl", f"[{C2}]{'...' if self.repl_more else '>>>'}[/] " + escape(src))
+        self.repl_run(src)
+
+    def repl_history_step(self, step):
+        if not self.repl_history:
+            return
+        self.repl_hist_idx = max(0, min(len(self.repl_history), self.repl_hist_idx + step))
+        inp = self.query_one("#repl-input", ReplInput)
+        inp.value = self.repl_history[self.repl_hist_idx] if self.repl_hist_idx < len(self.repl_history) else ""
+        inp.cursor_position = len(inp.value)
+
+    def repl_interrupt(self):
+        if self.repl_busy:
+            self.repl.interrupt()
+        elif self.repl_more:
+            self.query_one("#repl-input", ReplInput).value = ""
+            self.log_write("repl", f"[{DIM}]KeyboardInterrupt[/]")
+            self.repl_run(None, reset=True)
+        else:
+            self.query_one("#repl-input", ReplInput).value = ""
+
+    def repl_output(self, text):
+        import re
+        lines = []
+        for ln in escape(text.rstrip("\n")).split("\n"):
+            # make File "...solution.py", line N clickable
+            ln = re.sub(r'File "[^"]*/solution\.py"', 'File "solution.py"', ln)
+            ln = re.sub(r'(File "solution\.py", line )(\d+)',
+                        lambda m: f"{m.group(1)}[@click=screen.goto_line({m.group(2)})][b {C2} underline]"
+                                  f"{m.group(2)}[/][/]", ln)
+            if ln.startswith(("Traceback", "  File")) or re.match(r"^\w+(Error|Exception|Interrupt)\b", ln):
+                ln = f"[{BAD}]{ln}[/]" if not ln.startswith("  File") else ln
+            lines.append(ln)
+        return "\n".join(lines)
+
+    @work(thread=True, exclusive=True, group="repl")
+    def repl_run(self, src, reset=False):
+        write = self.log_from_thread("repl")
+        self.repl_busy = True
+        try:
+            if src is None and not reset:
+                write(f"[{DIM}]{escape(self.repl.start())}[/]")
+                more = False
+            else:
+                if self.repl.stale():
+                    banner = self.repl.start()
+                    write(f"[{WARN}]solution.py changed: restarted with a fresh namespace.[/]")
+                    if "failed to load" in banner:
+                        write(self.repl_output(banner))
+                    self.repl_more = False
+                    if reset:
+                        return
+                out, more = self.repl.send(src or "", reset=reset)
+                if out:
+                    write(self.repl_output(out))
+            self.repl_more = more
+            self.app.call_from_thread(self.update_repl_prompt)
+        except Exception as e:  # noqa: BLE001
+            write(f"[{BAD}]REPL error: {escape(repr(e))}[/]")
+        finally:
+            self.repl_busy = False
+
+    def update_repl_prompt(self):
+        if self.query("#repl-prompt"):
+            self.query_one("#repl-prompt", Label).update("..." if self.repl_more else ">>>")
+
+    def on_unmount(self):
+        self.repl.close()
 
     def action_resize(self, delta):
         if not self.query("#tabs-right"):
@@ -1385,8 +1710,9 @@ class ProblemScreen(Screen):
         m = self.meta
         sep = f" [{C2}]·[/] "
         bits = [f"[b {C1}]{escape(m['title'])}[/]", f"[{C2}]{m['theme']}[/]", f"[{HI}]tier {m['tier']}[/]",
-                f"[{C2}]{m.get('format', 'build')}[/]", level_dots(m, rec)]
-        bits.append(f"[b {OK}]complete[/]" if passed >= m["levels"] else f"level [b {HI}]{cur}[/]/{m['levels']}")
+                f"[{C2}]{m.get('format', 'build')}[/]"]
+        if passed >= m["levels"]:
+            bits.append(f"[b {OK}]✓ complete[/]")
         if rec:
             bits.append(f"[{DIM}]{rec['attempts']} runs[/]")
             if rec.get("hints"):
@@ -1396,9 +1722,25 @@ class ProblemScreen(Screen):
         if (self.pdir / "THEORY.md").exists():
             bits.append(f"[{WARN}]theory[/]")
         timer = self.timer_text()
-        line2 = f"[{DIM}]{self.pdir.relative_to(ROOT)}/solution.py[/]"
+        pre = m.get("prefilled_levels", 0)
+        steps = []
+        for lv in range(1, m["levels"] + 1):
+            if lv <= max(passed, pre):
+                icon, style = ("◆" if lv <= pre else "✓"), OK
+            elif lv == cur:
+                icon, style = "▸", f"b {HI}"
+            else:
+                icon, style = "○", DIM
+            label = f"{icon} Lv{lv}"
+            if lv == self.sel_level:
+                label = f"[u]{label}[/u]"
+            steps.append(f"[@click=screen.view_level({lv})][{style}]{label}[/][/]" if lv <= self.unlocked()
+                         else f"[{style}]{label}[/]")
+        line2 = f" [{FAINT}]─[/] ".join(steps)
         if self.sel_level:
-            line2 += f"    [{DIM}]viewing[/] [b {C2}]Lv{self.sel_level}[/] [{DIM}](T / z / u act on it)[/]"
+            line2 += f"    [{DIM}]viewing Lv{self.sel_level}: T z u act on it[/]"
+        if self.error_at:
+            line2 += f"    [@click=screen.jump_error][{BAD}]✗ error at line {self.error_at['line']}[/] [{DIM}](E)[/][/]"
         if self.meta.get("clarify"):
             seen, total = interview.clarified(self.meta, self.pdir)
             line2 += f"    [{WARN}]has unspecified details: ask the interviewer (i)[/] [{DIM}]{len(seen)} clarified[/]"
@@ -1414,6 +1756,12 @@ class ProblemScreen(Screen):
         src = p.read_text() if p.exists() else ""
         summary = self.query_one("#coverage-summary", Static)
         missed = None
+        err = self.error_at
+        if err and err["source"] == src:
+            summary.update(f"[b {BAD}]✗ line {err['line']}[/] raised the error in your last run (highlighted). "
+                           f"[{DIM}]u shows coverage instead.[/]")
+            self.query_one("#solution-code", Static).update(code_view(src, highlight=[err["line"]]))
+            return
         if self.cov and "error" not in self.cov:
             if self.cov["source"] == src:
                 missed = self.cov["missed"]
@@ -1884,6 +2232,8 @@ class ProblemScreen(Screen):
                 write(f"  [{colour}]{icon} {escape(runner.format_level(entry))}[/]")
             result = runner.evaluate(self.pdir, self.meta, target, visible_only, on_level=on_level, only=only)
             self.last_fail = result["first_fail"]
+            trace = result["first_fail"][4].get("trace") if result["first_fail"] else None
+            self.app.call_from_thread(self.set_error, trace)
             for e in result["levels"]:
                 if "visible_status" in e:
                     self.visible_status[e["level"]] = e["visible_status"]
@@ -1916,6 +2266,8 @@ class ProblemScreen(Screen):
         out = [f"[b {C1}]✗ first failure[/]  level {level} {label} #{idx + 1}  [{WARN}]{r['status']}[/]"]
         if r["error"]:
             out.append(f"  [{WARN}]{escape(r['error'])}[/]")
+        if r.get("trace"):
+            out += trace_lines(r["trace"])
         class_mode = self.meta.get("mode") == "class"
         if class_mode and isinstance(r["got"], list):
             ops, exp, got = test["input"], test["expected"], r["got"]
@@ -1933,8 +2285,11 @@ class ProblemScreen(Screen):
         elif r["status"] == "tle" and r["got"] is not None:
             out.append(f"  [{DIM}]returned (too slowly):[/] {escape(runner.short(r['got'], 200))}")
         if r.get("stdout"):
-            out.append(f"  [{C2}]your prints:[/]")
-            out += [f"    {escape(ln)}" for ln in r["stdout"].rstrip().splitlines()[:20]]
+            printed = r["stdout"].rstrip().splitlines()
+            out.append(f"  [{C2}]your prints[/] [{DIM}](this test only)[/]")
+            out += [f"    {escape(ln)}" for ln in printed[:60]]
+            if len(printed) > 60:
+                out.append(f"    [{DIM}]... {len(printed) - 60} more lines (use the Custom tab to see them all)[/]")
         out.append(f"[{DIM}]press [b {C2}]x[/] to copy this input into Custom[/]")
         return out
 
@@ -2105,6 +2460,8 @@ class ProblemScreen(Screen):
             self.busy = False
 
     def show_coverage(self):
+        self.error_at = None
+        self.update_status()
         if "error" in self.cov:
             self.notify(self.cov["error"], severity="error")
             return
@@ -2172,6 +2529,8 @@ class ProblemScreen(Screen):
                        f"[{DIM}](limit {self.meta['time_limit_s']}s)[/]")
         elif "error" in mine:
             out.append(f"[b {BAD}]✗ Runtime error[/] {escape(mine['error'])}")
+            if mine.get("trace"):
+                out += trace_lines(mine["trace"], indent="")
         if "out" in mine and valid and not mine.get("timeout"):
             ok = runner.equal(mine["out"], expected, self.meta.get("compare", "exact"), class_mode)
             out.append((f"[b {OK}]✓ Matches expected[/]" if ok else f"[b {C1}]✗ Differs from expected[/]")
@@ -2311,14 +2670,21 @@ class PracticeApp(App):
     #iv-input { margin: 0 0 1 0; }
     #banner { height: auto; padding: 1 2 0 2; background: $surface; }
     #home-body { height: 1fr; }
-    #problems { width: 2fr; background: $background; }
+    #home-left { width: 2fr; }
+    #problems { height: auto; max-height: 60%; background: $background; }
+    #detail-wrap { height: 1fr; margin-top: 1; padding: 1 2; border-top: tall $panel; background: $background; }
     #dash-wrap { width: 1fr; min-width: 52; border-left: tall $primary; padding: 0 1; background: $surface; }
     DataTable > .datatable--header { background: $panel; color: $secondary; text-style: bold; }
     DataTable > .datatable--even-row { background: $surface; }
     DataTable > .datatable--cursor { background: $primary 60%; text-style: bold; }
-    #status { padding: 0 1; height: auto; background: $panel; border-bottom: tall $primary; }
+    #status { padding: 0 1; height: auto; background: $panel; border-bottom: tall $primary;
+              link-style: none; link-style-hover: bold reverse; }
     #split { height: 1fr; }
     TabbedContent.side { height: 1fr; width: 1fr; }
+    TabbedContent.side Underline > .underline--bar { color: $text-muted 40%; background: $panel; }
+    TabbedContent.side:focus-within Underline > .underline--bar { color: $accent; }
+    TabbedContent.side Tab.-active { color: $text-muted; }
+    TabbedContent.side:focus-within Tab.-active { color: $text; text-style: bold; }
     TabbedContent.side > ContentSwitcher { height: 1fr; }
     TabPane { height: 1fr; }
     Tabs { background: $surface; }
@@ -2342,6 +2708,11 @@ class PracticeApp(App):
     #confirm-buttons { height: auto; margin-top: 1; }
     #confirm-buttons Button { margin: 0 2 0 0; }
     #coverage-summary { height: auto; padding: 0 0 1 0; }
+    #repl-box { height: 1fr; }
+    #repl-log { height: 1fr; border: round $primary; background: $background; }
+    #repl-line { height: auto; }
+    #repl-prompt { width: 5; padding: 1 0 0 1; color: $secondary; text-style: bold; }
+    #repl-input { width: 1fr; }
     #perf-log { height: 1fr; border: round $primary; background: $background; }
     ModalScreen { align: center middle; background: $background 70%; }
     Button.-primary { background: $primary; color: $background; text-style: bold; }

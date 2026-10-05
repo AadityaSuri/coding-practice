@@ -71,7 +71,7 @@ If solving the problem requires a concept that a strong generalist engineer woul
 9. `python tools/build_tests.py problems/<id>` then `python tools/validate.py problems/<id>`.
 10. If validation fails, find the cause and fix it, deciding who is right from the statement; if the statement is ambiguous, fix the statement. Rebuild and revalidate. Up to 4 attempts. If it still fails, delete the folder, push nothing but reviews and IDEAS.md seeds, and end with a failure summary containing the validator output.
 11. Commit `problems/<id>/`, `IDEAS.md` and (if a request was used) `requests.json` with message `Add problem <id>: <title>`, then `git pull --rebase origin main` and `git push origin main`.
-12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `repair.py`, `doctor.py`, `interview.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
+12. Never modify `progress.json`, the tooling (`runner.py`, `pick_next.py`, `practice.py`, `autosync.py`, `hint.py`, `repair.py`, `doctor.py`, `interview.py`, `repl.py`, `tools/`), or existing problems. The only exceptions: adding `REVIEW.md` files in step 2, and marking a used request in `requests.json`.
 13. Final reply for a generated problem (it becomes the notification): title, theme, tier, format, core skill, number of levels, folder, one-sentence scenario, whether there's a THEORY.md, whether it answers one of their requests, validation result, and which problems got a REVIEW.md. End with how to start: `git pull`, then `python practice.py` (the TUI also pulls on launch). No hints about the solution.
 
 ## Nudges

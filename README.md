@@ -26,6 +26,8 @@ Problem screen:
 | `T` | run only the level whose tab you last viewed (e.g. go to the Lv1 tab, press `T`); not logged. `z` and `u` also act on the viewed level, shown in the status bar |
 | `i` | ask the interviewer a clarifying question (problems that deliberately leave details unspecified; free; answers become part of the spec, in the Interviewer tab) |
 | `v` | run only the visible examples (not logged) |
+| `E` | jump to the error: when a test raises, Run shows the traceback frames inside `solution.py` (click any `line N` to jump there). `E` opens VS Code at the innermost one and highlights it in the Solution tab |
+| `r` | REPL tab: a Python prompt with your solution loaded (its functions/classes in scope, the module as `sol`, `examples[level][i]` = the visible inputs, `pp()` pretty-prints). Multi-line statements work, ↑/↓ recall history, `ctrl+c` interrupts a long-running call, and it restarts with a fresh namespace whenever `solution.py` changes. Also `python repl.py problems/<id>` |
 | `x` | copy the last failing test's input into the Custom tab, to shrink it and poke at it |
 | `c` / `ctrl+r` | Custom tab / run it: your output vs the reference's expected output (when the input satisfies your current level's constraints), with a diff, timing and your `print()` output. `n` loads the examples |
 | `o` | open `notes.md` (a planning template) in VS Code; shown in the Notes tab |
@@ -46,14 +48,17 @@ Problem screen:
 | `s` | switch between the two panes |
 | `shift+←` / `shift+→` | move the current tab left / right within its pane |
 | `<` / `>` | narrow / widen the left pane; or drag the divider between the panes with the mouse |
+| `M` | maximize the current pane (hides the other pane and the status bar); `M` again restores, `s` swaps which pane is maximized |
 | `←` / `→` (or `[` / `]`) | previous / next tab in the current pane, from anywhere on the screen (inside the custom-input editor the arrows move the cursor; `esc` first) |
 | `↑` / `↓`, `PgUp` / `PgDn` | scroll the current tab; `esc` leaves an input box, then goes back |
 
-The key bar at the bottom wraps onto extra lines when the window is narrow, so every key is always visible (and clickable).
+The key bar at the bottom groups the keys (run, debug, help, view, other) and wraps onto extra lines when the window is narrow, so every key is always visible (and clickable). The status bar shows your level track (`✓ Lv1 ─ ▸ Lv2 ─ ○ Lv3`; click a level to open it) and, after a run that raised, where the error happened. The pane you're working in has the highlighted tab. On the home screen, the highlighted problem's levels, results and last activity are shown under the list.
 
-The pane layout (which tabs sit where, their order, the divider position, split on/off) is saved in `.tui_settings.json` and applies to every problem. By default the problem, tests and notes are on the left and Run, Perf, Custom, Solution, Snapshots and History on the right.
+When a test fails, Run shows that test's own `print()` output (up to 60 lines; also when it timed out or crashed), and the traceback frames inside your code.
 
-Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
+The pane layout (which tabs sit where, their order, the divider position, split on/off) is saved in `.tui_settings.json` and applies to every problem. By default the problem, tests and notes are on the left and Run, Perf, Custom, REPL, Solution, Snapshots and History on the right.
+
+Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, REPL, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 
 Every run shows approximate peak memory per level. Failures show a table of exactly where your output differs from the expected one (keys, indices or class-mode ops), instead of two long JSON blobs. The home dashboard has your tier, a daily streak and a 16-week activity calendar. Solved problems stay in the list; `f` filters it, and `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
 
