@@ -1,5 +1,11 @@
 {
   "level1.py": {
     "label": "per-user dict, subscription sums"
+  },
+  "level1-2.py": {
+    "level": 1,
+    "ts": 1791261538,
+    "label": "",
+    "kind": "all passing"
   }
 }
