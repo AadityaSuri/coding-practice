@@ -2489,6 +2489,20 @@ class ProblemScreen(Screen):
             if only:
                 ok = all(e["ok"] for e in result["levels"])
                 write(f"\n[b {OK}]✓ Level {only} passes[/]" if ok else "")
+                passed = (runner.problem_record(self.meta) or {}).get("levels_passed", 0)
+                if ok and only <= passed and only > self.meta.get("prefilled_levels", 0):
+                    name, msg = runner.save_snapshot(self.meta, self.pdir, only)
+                    if name:
+                        write(f"[{OK}]Snapshot {escape(msg)}[/] [{DIM}](Snapshots tab)[/]")
+
+                        def saved():
+                            self.refresh_snapshots()
+                            self.title_snapshots()
+                        self.app.call_from_thread(saved)
+                    else:
+                        write(f"[{DIM}]No new snapshot: this code is {escape(msg)}.[/]")
+                elif ok:
+                    write(f"[{DIM}]Press t to log the pass (that also saves its snapshot).[/]")
                 write(f"[{DIM}]Single-level run: not logged. t runs the full, logged suite.[/]")
                 return
             if visible_only:
