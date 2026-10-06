@@ -30,6 +30,12 @@
       "levels_passed": 1,
       "levels_total": 4,
       "prefilled": 0,
+      "qa": [
+        {
+          "level": 2,
+          "ts": 1791261641
+        }
+      ],
       "runs": [
         {
           "attempt": 1,
