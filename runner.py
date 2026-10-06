@@ -444,7 +444,8 @@ def record_run(meta, consecutive, pdir=None, result=None):
     """Log one full run: attempts, level passes, run history, and per-level solution snapshots.
 
     Snapshots: when a run passes a level for the first time, solution.py is copied to
-    snapshots/level<N>.py so you can see how the design evolved. Returns the updated record.
+    snapshots/level<N>.py so you can see how the design evolved (more versions per level can be
+    saved on request: save_snapshot). Returns the updated record.
     """
     data = load_progress()
     rec = _record(data, meta)
@@ -471,10 +472,75 @@ def record_run(meta, consecutive, pdir=None, result=None):
         snap_dir.mkdir(exist_ok=True)
         code = (Path(pdir) / "solution.py").read_text()
         for lvl in newly:
-            if lvl > meta.get("prefilled_levels", 0):
+            if lvl > meta.get("prefilled_levels", 0) and not (snap_dir / f"level{lvl}.py").exists():
                 (snap_dir / f"level{lvl}.py").write_text(code)
     _autosync(meta)
     return rec
+
+
+SNAP_INDEX = "index.json"
+
+
+def list_snapshots(pdir, meta=None):
+    """Every saved snapshot, ordered by level then version:
+    [{"path", "name", "level", "version", "label", "ts", "kind"}]. Version 1 of a level is
+    snapshots/level<N>.py (saved automatically on the first pass); later versions are
+    level<N>-<k>.py, saved on request (TUI S / runner --snapshot)."""
+    import re
+    d = Path(pdir) / "snapshots"
+    if not d.is_dir():
+        return []
+    try:
+        index = json.loads((d / SNAP_INDEX).read_text())
+    except (OSError, ValueError):
+        index = {}
+    pass_ts = ((problem_record(meta) or {}).get("level_pass_ts") or {}) if meta else {}
+    out = []
+    for p in d.glob("level*.py"):
+        m = re.fullmatch(r"level(\d+)(?:-(\d+))?\.py", p.name)
+        if not m:
+            continue
+        lvl, ver = int(m.group(1)), int(m.group(2) or 1)
+        info = index.get(p.name, {})
+        out.append({"path": p, "name": p.name, "level": lvl, "version": ver, "label": info.get("label", ""),
+                    "ts": info.get("ts") or (pass_ts.get(str(lvl)) if ver == 1 else None) or int(p.stat().st_mtime),
+                    "kind": info.get("kind", "first pass" if ver == 1 else "saved")})
+    return sorted(out, key=lambda x: (x["level"], x["version"]))
+
+
+def save_snapshot(meta, pdir, level, label=""):
+    """Save solution.py as another version of `level`'s snapshot. Returns (name or None, message)."""
+    pdir = Path(pdir)
+    d = pdir / "snapshots"
+    d.mkdir(exist_ok=True)
+    code = (pdir / "solution.py").read_text()
+    same_level = [s for s in list_snapshots(pdir, meta) if s["level"] == level]
+    for s in same_level:
+        if s["path"].read_text() == code:
+            return None, f"identical to level {level} v{s['version']}" + (f" ({s['label']})" if s["label"] else "")
+    ver = max([s["version"] for s in same_level], default=0) + 1
+    name = f"level{level}.py" if ver == 1 else f"level{level}-{ver}.py"
+    (d / name).write_text(code)
+    try:
+        index = json.loads((d / SNAP_INDEX).read_text())
+    except (OSError, ValueError):
+        index = {}
+    index[name] = {"level": level, "ts": int(time.time()), "label": label.strip(), "kind": "saved"}
+    (d / SNAP_INDEX).write_text(json.dumps(index, indent=2) + "\n")
+    _autosync(meta)
+    return name, f"saved as level {level} v{ver}" + (f" ({label.strip()})" if label.strip() else "")
+
+
+def snapshot_current(meta, pdir, label="", on_level=None):
+    """Verify which levels the current solution passes (a full, unlogged run) and save it as a new
+    snapshot version of the highest one. Returns (name or None, message)."""
+    cur, passed = current_level(meta)
+    target = meta["levels"] if passed >= meta["levels"] else cur
+    result = evaluate(pdir, meta, target, on_level=on_level)
+    level = result["consecutive"]
+    if level < 1:
+        return None, "it doesn't pass level 1 yet, so there's nothing to snapshot"
+    return save_snapshot(meta, pdir, level, label)
 
 
 def record_timed_session(meta, session):
@@ -793,6 +859,8 @@ def main():
     ap.add_argument("--rate", nargs="+", metavar=("DIFFICULTY", "FUN"),
                     help="rate the problem: difficulty 1-5, fun 1-5, optional comment")
     ap.add_argument("--redo", action="store_true", help="archive a solved problem and start it again from scratch")
+    ap.add_argument("--snapshot", nargs="?", const="", metavar="LABEL",
+                    help="save solution.py as another snapshot version of the highest level it passes")
     args = ap.parse_args()
 
     pdir = Path(args.problem_dir).resolve()
@@ -807,6 +875,11 @@ def main():
             sys.exit("usage: --rate DIFFICULTY FUN [comment...]  (both 1-5)")
         record_rating(meta, args.rate[0], args.rate[1], " ".join(args.rate[2:]))
         print("Thanks, rating saved.")
+        return
+    if args.snapshot is not None:
+        print("checking which levels this solution passes (not logged)...")
+        name, msg = snapshot_current(meta, pdir, args.snapshot)
+        print(("Snapshot " if name else "Not saved: ") + msg + (f"  ->  snapshots/{name}" if name else ""))
         return
     if args.redo:
         n = start_redo(meta, pdir)

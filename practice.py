@@ -835,9 +835,10 @@ class RatingModal(ModalScreen):
 class InputModal(ModalScreen):
     BINDINGS = [Binding("escape", "dismiss", "Cancel")]
 
-    def __init__(self, prompt, placeholder="", value=""):
+    def __init__(self, prompt, placeholder="", value="", allow_empty=False):
         super().__init__()
         self.prompt, self.placeholder, self.value = prompt, placeholder, value
+        self.allow_empty = allow_empty
 
     def compose(self) -> ComposeResult:
         with Vertical(id="modal"):
@@ -846,7 +847,7 @@ class InputModal(ModalScreen):
             yield Label(f"[{DIM}]enter to confirm, esc to cancel[/]")
 
     def on_input_submitted(self, event):
-        self.dismiss(event.value.strip() or None)
+        self.dismiss(event.value.strip() or ("" if self.allow_empty else None))
 
 
 # --------------------------------------------------------------------------
@@ -1155,6 +1156,7 @@ class ProblemScreen(Screen):
         Binding("greater_than_sign", "resize(5)", "Grow the current pane", show=False),
         Binding("n", "next_example", "Load example (Custom tab)", show=False),
         Binding("d", "toggle_diff", "Snapshot diff (Snapshots tab)", show=False),
+        Binding("S", "save_snapshot", "Save another snapshot version"),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
         # priority so they keep working after clicking into a pane; skipped inside text inputs
@@ -1176,7 +1178,7 @@ class ProblemScreen(Screen):
         ("pane", [("split_v", "split right"), ("split_h", "split down"), ("next_pane", "next"),
                   ("move_tab", "move tab"), ("close_pane", "close"), ("join", "join all"), ("maximize", "zoom")]),
         ("", [("edit", "edit"), ("notes", "notes"), ("timer", "timer"), ("push", "push"), ("rate", "rate"),
-              ("redo", "redo"), ("report", "report"), ("app.doctor", "doctor"), ("help", "keys")]),
+              ("redo", "redo"), ("save_snapshot", "snapshot"), ("report", "report"), ("app.doctor", "doctor"), ("help", "keys")]),
     ]
 
     def __init__(self, pdir):
@@ -1870,20 +1872,18 @@ class ProblemScreen(Screen):
         self.query_one("#notes-md", Markdown).update(text)
 
     def snapshots(self):
-        d = self.pdir / "snapshots"
-        if not d.is_dir():
-            return []
-        return sorted(d.glob("level*.py"), key=lambda p: int(p.stem[5:]) if p.stem[5:].isdigit() else 0)
+        return runner.list_snapshots(self.pdir, self.meta)
 
     def refresh_snapshots(self):
         ol = self.query_one("#snap-list", OptionList)
         ol.clear_options()
         snaps = self.snapshots()
-        rec = runner.problem_record(self.meta) or {}
-        for p in snaps:
-            ts = (rec.get("level_pass_ts") or {}).get(p.stem[5:])
-            when = datetime.datetime.fromtimestamp(ts).strftime("%b %d %H:%M") if ts else ""
-            ol.add_option(f"Level {p.stem[5:]}  [{DIM}]{when}[/]")
+        multi = {s["level"] for s in snaps if s["version"] > 1}
+        for snap in snaps:
+            when = datetime.datetime.fromtimestamp(snap["ts"]).strftime("%b %d %H:%M") if snap["ts"] else ""
+            ver = f" v{snap['version']}" if snap["level"] in multi else ""
+            label = f"  {escape(snap['label'])}" if snap["label"] else ""
+            ol.add_option(f"Level {snap['level']}{ver}{label}  [{DIM}]{when}[/]")
         if snaps:
             idx = len(snaps) - 1
             self.snap_selected = idx
@@ -1895,19 +1895,20 @@ class ProblemScreen(Screen):
         else:
             self.query_one("#snap-code", Static).update(
                 f"[{DIM}]No snapshots yet. Each time you pass a level for the first time, your solution.py is "
-                f"saved here, so you can see how the design changed level by level.[/]")
+                f"saved here, so you can see how the design changed level by level. S saves another version "
+                f"(say, a second approach to the same level).[/]")
 
     def show_snapshot(self, idx):
         snaps = self.snapshots()
         if not snaps or idx is None or idx >= len(snaps):
             return
         self.snap_selected = idx
-        cur = snaps[idx].read_text()
+        cur = snaps[idx]["path"].read_text()
         view = self.query_one("#snap-code", Static)
         if self.snap_diff and idx > 0:
-            prev = snaps[idx - 1].read_text()
-            diff = "".join(difflib.unified_diff(prev.splitlines(True), cur.splitlines(True),
-                                                fromfile=snaps[idx - 1].name, tofile=snaps[idx].name))
+            prev = snaps[idx - 1]["path"].read_text()
+            diff = "\n".join(difflib.unified_diff(prev.splitlines(), cur.splitlines(), lineterm="",
+                                                  fromfile=snaps[idx - 1]["name"], tofile=snaps[idx]["name"]))
             view.update(code_view(diff or "(no changes)", "diff"))
         else:
             view.update(code_view(cur))
@@ -2211,7 +2212,40 @@ class ProblemScreen(Screen):
             return
         self.snap_diff = not self.snap_diff
         self.show_snapshot(self.snap_selected)
-        self.notify("Snapshot view: diff vs previous level" if self.snap_diff else "Snapshot view: full code")
+        self.notify("Snapshot view: diff vs the previous snapshot" if self.snap_diff else "Snapshot view: full code")
+
+    def action_save_snapshot(self):
+        if self.busy:
+            self.notify("A run is already in progress.")
+            return
+
+        def got(label):
+            if label is None:
+                return
+            self.busy = True
+            self.notify("Checking which levels this solution passes (not logged)...", timeout=4)
+            self.snapshot_worker(label)
+        self.app.push_screen(InputModal(
+            "Save solution.py as another snapshot. It's checked first and filed under the highest level it passes. "
+            "Optional label (e.g. 'heap version'); enter to save, esc to cancel.", "label (optional)",
+            allow_empty=True), got)
+
+    @work(thread=True, exclusive=True, group="tests")
+    def snapshot_worker(self, label):
+        try:
+            name, msg = runner.snapshot_current(self.meta, self.pdir, label)
+        except Exception as e:  # noqa: BLE001
+            name, msg = None, repr(e)
+
+        def done():
+            self.busy = False
+            if name:
+                self.refresh_snapshots()
+                self.show_tab("snapshots")
+                self.notify(f"Snapshot {msg}.")
+            else:
+                self.notify(f"Not saved: {msg}.", severity="warning", timeout=6)
+        self.app.call_from_thread(done)
 
     def action_push(self):
         self.app.git_push()
@@ -2885,7 +2919,7 @@ class PracticeApp(App):
     #custom-buttons { height: auto; }
     #custom-buttons Button { margin: 0 1 0 0; }
     #custom-log, #run-log { height: 1fr; border: round $primary; background: $background; }
-    #snap-list { width: 26; border: round $secondary; }
+    #snap-list { width: 36; border: round $secondary; }
     #snap-view { border: round $primary; }
     #snap-box.-narrow { layout: vertical; }
     #snap-box.-narrow #snap-list { width: 100%; height: auto; max-height: 7; }
