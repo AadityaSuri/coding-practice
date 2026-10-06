@@ -497,26 +497,7 @@ def record_rating(meta, difficulty, fun, comment=""):
     return rec
 
 
-MAX_HINTS = 3
-
-
-def record_hint(meta, pdir, level, text):
-    """Log a hint (it lowers the problem's score) and append it to hints.md."""
-    data = load_progress()
-    rec = _record(data, meta)
-    hints = rec.setdefault("hints", [])
-    n = len(hints) + 1
-    hints.append({"level": level, "n": n, "ts": int(time.time())})
-    _save_progress(data)
-    path = Path(pdir) / "hints.md"
-    head = "" if path.exists() else f"# Hints for {meta['title']}\n\nEach hint lowers this problem's score.\n"
-    with path.open("a") as f:
-        f.write(f"{head}\n## Hint {n} (level {level}, {time.strftime('%b %d %H:%M')})\n\n{text.strip()}\n")
-    _autosync(meta)
-    return n
-
-
-ATTEMPT_FILES = ("solution.py", "notes.md", "answers.md", "hints.md", "REVIEW.md", "interview.md",
+ATTEMPT_FILES = ("solution.py", "notes.md", "answers.md", "hints.md", "qa.md", "REVIEW.md", "interview.md",
                  "clarifications.md")
 
 
@@ -539,13 +520,14 @@ def start_redo(meta, pdir):
         shutil.move(str(pdir / "snapshots"), str(dest / "snapshots"))
     shutil.copy(pdir / "_ref" / "starter.py", pdir / "solution.py")
     summary = {k: rec.get(k) for k in ("levels_passed", "levels_total", "attempts", "first_run_ts", "level_pass_ts",
-                                        "secs_to_full_pass", "runs", "hints", "rating", "timed_sessions", "prefilled")}
+                                        "secs_to_full_pass", "runs", "hints", "qa", "rating", "timed_sessions",
+                                        "prefilled")}
     summary["attempt"] = n
     prev.append(summary)
     rec.setdefault("first_attempt", summary)
     now = int(time.time())
     rec.update(levels_passed=0, attempts=0, first_run_ts=now, last_ts=now, level_pass_ts={}, secs_to_full_pass=None,
-               runs=[], hints=[], timed_sessions=[], redo=n + 1)
+               runs=[], hints=[], qa=[], timed_sessions=[], redo=n + 1)
     rec.pop("rating", None)
     _save_progress(data)
     _autosync(meta)

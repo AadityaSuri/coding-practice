@@ -122,7 +122,7 @@ def check_autosync():
 def check_claude():
     exe = shutil.which("claude")
     if not exe:
-        return [(WARN, "Claude Code CLI", "not on PATH (needed for hints and problem repair)",
+        return [(WARN, "Claude Code CLI", "not on PATH (needed for Q&A, the interviewer and problem repair)",
                  "install Claude Code: https://code.claude.com/docs")]
     out = []
     _, ver = _run(["claude", "--version"], timeout=20)
@@ -133,8 +133,8 @@ def check_claude():
     else:
         out.append((FAIL, "Claude login", "not logged in or session expired", "run: claude auth login"))
     try:
-        import hint
-        out.append((OK, "hint model", hint.hint_model(), ""))
+        import qa
+        out.append((OK, "Q&A model", qa.model(), ""))
         import repair
         out.append((OK, "repair model", repair.repair_model(), ""))
         import interview

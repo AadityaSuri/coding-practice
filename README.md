@@ -39,7 +39,7 @@ Problem screen:
 | `?` | every key, including ones not on the key bar |
 | `z` | Perf tab: profile your solution vs the reference on growing inputs: times, ratio, peak memory, the growth slope (~1 linear, ~2 quadratic) and the intended complexity |
 | `u` | coverage: highlights the lines of `solution.py` no test executes (Solution tab) |
-| `h` | hint from Claude Code (`claude` CLI, using Claude Sonnet 5.5; override with `"hint_model"` in `.tui_settings.json`): 1 a nudge, 2 the key idea, 3 an outline; max 3, no code, each lowers this problem's score by 0.1 (Hints tab, saved to `hints.md`) |
+| `h` | Q&A tab: chat with Claude (Claude Code's `claude` CLI, Claude Sonnet 5.5; override with `"qa_model"` in `.tui_settings.json`) about the problem and your solution. It sees the unlocked levels and your current `solution.py`. It never writes code, pseudocode or diagrams; it won't confirm or deny whether a technique fits or whether your code is right, it only nudges you toward the approach and toward edge cases to try; questions about the statement itself (input format, sizes, what a field or example means) get direct answers. Replies are checked for code and drawings before you see them. Saved to `qa.md` (reviewed by the next scheduled run); asking doesn't change your score |
 | `f` | rate the problem (difficulty, fun, comment); also asked automatically when you finish |
 | `R` | redo a solved problem from scratch: archives your work to `attempts/attemptN/`, resets `solution.py`; History compares attempts |
 | `d` | in Snapshots: toggle full code / diff against the previous level |
@@ -63,7 +63,7 @@ When a test fails, Run shows that test's own `print()` output (up to 60 lines; a
 
 There's one pane by default. The pane layout (the split tree, which tabs are in which pane, their order and the divider positions) is saved in `.tui_settings.json` and applies to every problem.
 
-Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run; click ▶ run next to an example to run just that one, or ▶ run all for a level, and the result, diff, error traceback and prints appear right under it; not logged), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, REPL, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Hints (when used), Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
+Tabs: unlocked levels, Theory (when present), Tests (the visible test cases of every unlocked level, with input, expected output and pass/fail from your last run; click ▶ run next to an example to run just that one, or ▶ run all for a level, and the result, diff, error traceback and prints appear right under it; not logged), Interviewer (when the problem has clarifying questions), Run, Perf, Custom, REPL, Notes, Solution (your current code, read-only, with coverage highlights), Snapshots (your solution as it was when you first passed each level), History (every logged run with per-level pass counts, timed sessions, earlier attempts), Q&A, Follow-ups (with your interview transcript), Reference (the intended solution, only after you pass every level; bug-squash problems also list the planted bugs), Review (once written).
 
 Every run shows approximate peak memory per level. Failures show a table of exactly where your output differs from the expected one (keys, indices or class-mode ops), instead of two long JSON blobs. The home dashboard has your tier, a daily streak and a 16-week activity calendar. Solved problems stay in the list; `f` filters it, and `git log -p problems/<id>/solution.py` shows how your solution changed between pushes.
 
@@ -91,7 +91,7 @@ The runner tests your current level plus every earlier level (later changes can 
 - `--bad "reason"` marks a broken problem; it is excluded from your stats.
 - `python repair.py problems/<id> "what's wrong"`: report a problem (the TUI's `b`).
 - `python doctor.py [--offline]`: setup health check (the TUI's `D`).
-- `python hint.py problems/<id>`: the next hint (needs the `claude` CLI).
+- `python qa.py problems/<id> "question"`: ask the Q&A chat from the command line (needs the `claude` CLI).
 - `python interview.py ask problems/<id> "question"` / `python interview.py followups problems/<id>`: clarifying questions and the follow-up interview.
 - `python pick_next.py --request "a rate limiter with Redis-style semantics"`: queue a topic.
 - Don't open `tests/` or `_ref/` until you're done.
@@ -105,12 +105,12 @@ The runner tests your current level plus every earlier level (later changes can 
 
 Every problem ends with `followups.md`: design questions (scaling, failure, concurrency) discussed in a live interview with Claude once you've solved it. About 30% of problems also leave a few details unspecified on purpose, like real interview rounds: ask the interviewer (`i`) before coding.
 
-## Reviews, ratings, requests, hints, redos
+## Reviews, ratings, requests, Q&A, redos
 
-- **Reviews:** after you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming (using your level snapshots and notes), Python idioms, hints used, feedback on your follow-up interview and clarifying questions, and one thing to practise next.
+- **Reviews:** after you push a fully passing solution, the next scheduled run writes `REVIEW.md` in that problem's folder: verdict, complexity per level, correctness risks, structure and naming (using your level snapshots and notes), Python idioms, Q&A questions asked, feedback on your follow-up interview and clarifying questions, and one thing to practise next.
 - **Ratings:** two problems in a row rated easy (≤2) with good scores step the tier up early; two rated hard (≥4) hold it. Your comments go to the generator, which adapts the style.
 - **Requests:** a queued topic overrides the picker's theme for the next generated problem (tier and format still come from the picker), then it's marked used in `requests.json`.
-- **Hints** lower that problem's score by 0.1 each (max 0.3), so the difficulty ramp stays honest.
+- **Q&A** questions don't affect your score (hints used on older problems still count against that problem's score, 0.1 each).
 - **Redos** never block new problems, and your stats keep the first attempt.
 
 ## Auto-push

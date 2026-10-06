@@ -191,7 +191,7 @@ REQUIRE_SOLVED_BEFORE_NEW = True
 # Ratings (runner.py --rate / the TUI): two "easy" ratings (<= RATED_EASY) with good scores
 # step the tier up early; two "hard" ratings (>= RATED_HARD) hold the tier.
 RATED_EASY, RATED_HARD = 2, 4
-# Each hint (runner hint / TUI h) costs this much of the problem's score, capped.
+# Each hint (the old hint feature, now replaced by the unscored Q&A chat) costs this much of the score, capped.
 HINT_PENALTY, MAX_HINT_PENALTY = 0.1, 0.3
 # Topic requests (pick_next.py --request "..." / TUI n on the home screen).
 REQUESTS = ROOT / "requests.json"

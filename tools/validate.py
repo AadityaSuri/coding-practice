@@ -127,7 +127,7 @@ def check_no_latex(pdir):
     """Statements are read in a terminal, which can't render LaTeX: math must be written in Unicode."""
     found = []
     for path in sorted(pdir.glob("*.md")):
-        if path.name in ("REVIEW.md", "REPAIRS.md", "notes.md", "hints.md", "interview.md", "clarifications.md"):
+        if path.name in ("REVIEW.md", "REPAIRS.md", "notes.md", "hints.md", "qa.md", "interview.md", "clarifications.md"):
             continue
         inside = False
         for n, line in enumerate(path.read_text().splitlines(), 1):

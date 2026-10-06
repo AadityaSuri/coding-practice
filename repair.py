@@ -9,7 +9,7 @@ How it stays safe:
     touched while it works.
   * It may change the spec and tests (level*.md, THEORY.md, followups.md, meta.json,
     tests/, _ref/ except starter.py, harness.py). It can never change your solution.py,
-    notes, answers, hints, snapshots, attempts or review.
+    notes, answers, hints, Q&A, snapshots, attempts or review.
   * After it finishes, this script rebuilds and validates the copy itself. Only if that
     passes are the allowed files copied back. Your progress is kept.
   * Every report is logged in the problem's REPAIRS.md and in progress.json, then pushed.
@@ -34,7 +34,7 @@ TIMEOUT_S = 20 * 60
 # what a repair may change, relative to the problem folder
 ALLOWED_FILES = {"meta.json", "THEORY.md", "followups.md", "harness.py"}
 ALLOWED_PREFIXES = ("level", "tests/", "_ref/")
-NEVER = {"solution.py", "notes.md", "answers.md", "hints.md", "REVIEW.md", "REPAIRS.md", "_ref/starter.py",
+NEVER = {"solution.py", "notes.md", "answers.md", "hints.md", "qa.md", "REVIEW.md", "REPAIRS.md", "_ref/starter.py",
          "interview.md", "clarifications.md"}
 NEVER_DIRS = ("snapshots/", "attempts/", "__pycache__/")
 TOOLING = ["runner.py", "pick_next.py", "autosync.py", "tools"]

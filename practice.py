@@ -24,6 +24,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from rich.console import Group
+from rich.markdown import Markdown as Markdown_
 from rich.markup import escape
 from rich.syntax import Syntax
 from rich.table import Table
@@ -40,11 +42,11 @@ from textual.widgets import (Button, DataTable, Header, Input, Label, Markdown, 
 
 import autosync
 import doctor
-import hint
 import interview
 import repair
 import panes
 import pick_next
+import qa
 import repl
 import runner
 
@@ -921,7 +923,7 @@ class HomeScreen(Screen):
             if not self.keep(st):
                 continue
             extras = [name for name, f in (("theory", "THEORY.md"), ("notes", "notes.md"), ("interview", "interview.md"),
-                                           ("hints", "hints.md"), ("review", "REVIEW.md")) if (pdir / f).exists()]
+                                           ("q&a", "qa.md"), ("review", "REVIEW.md")) if (pdir / f).exists()]
             if rec and rec.get("redo"):
                 extras.insert(0, f"attempt {rec['redo']}")
             mark = {"new": f"[b {HI}]★[/]", "done": f"[b {OK}]✓[/]", "bad": f"[{BAD}]✗[/]"}.get(st, f"[{C1}]▶[/]")
@@ -1061,8 +1063,8 @@ class HomeScreen(Screen):
         if rec:
             facts.append(f"{rec['attempts']} runs")
             facts.append(f"last run {ago(rec.get('last_ts') or rec['first_run_ts'])}")
-            if rec.get("hints"):
-                facts.append(f"{len(rec['hints'])} hint{'s' if len(rec['hints']) != 1 else ''}")
+            if rec.get("qa"):
+                facts.append(f"{len(rec['qa'])} Q&A question{'s' if len(rec['qa']) != 1 else ''}")
             if rec.get("rating"):
                 facts.append(f"rated {rec['rating'].get('difficulty', '?')}/5 difficulty")
         else:
@@ -1127,7 +1129,7 @@ class ProblemScreen(Screen):
         Binding("i", "ask", "Ask interviewer"),
         Binding("z", "profile", "Profile"),
         Binding("u", "coverage", "Coverage"),
-        Binding("h", "hint", "Hint"),
+        Binding("h", "focus_qa", "Q&A chat"),
         Binding("o", "notes", "Notes"),
         Binding("ctrl+t", "timer", "Timed mode", priority=True),
         Binding("a", "interview", "Follow-up interview"),
@@ -1170,7 +1172,7 @@ class ProblemScreen(Screen):
                  ("copy_fail", "copy fail")]),
         ("debug", [("jump_error", "error"), ("focus_repl", "repl"), ("goto_custom", "custom"), ("profile", "profile"),
                    ("coverage", "coverage")]),
-        ("help", [("hint", "hint"), ("ask", "ask"), ("interview", "interview")]),
+        ("help", [("focus_qa", "q&a"), ("ask", "ask"), ("interview", "interview")]),
         ("pane", [("split_v", "split right"), ("split_h", "split down"), ("next_pane", "next"),
                   ("move_tab", "move tab"), ("close_pane", "close"), ("join", "join all"), ("maximize", "zoom")]),
         ("", [("edit", "edit"), ("notes", "notes"), ("timer", "timer"), ("push", "push"), ("rate", "rate"),
@@ -1194,7 +1196,7 @@ class ProblemScreen(Screen):
         self.example_results = {}  # (level, i) -> result of running that example alone (Tests tab ▶)
         self.examples_running = set()
         self.pane_layout = load_layout(self.app.size.width)
-        self.logs = {"run": [], "perf": [], "custom": [], "repl": []}   # replayed when panes are rebuilt
+        self.logs = {"run": [], "perf": [], "custom": [], "repl": [], "qa": []}   # replayed when panes are rebuilt
         self.active = {}           # pane (leaf) id -> its active tab
         self.focus_pane = 0        # leaf id of the pane in use
         self.pane_tree = panes.single([])
@@ -1206,7 +1208,9 @@ class ProblemScreen(Screen):
         self.repl_history, self.repl_hist_idx = [], 0
         self.repl_more = False
         self.repl_busy = False
-        self.stale_logs = set()    # logs written while hidden, re-wrapped when shown
+        self.qa_busy = False
+        self.stale_logs = set()
+        self.load_qa_log()    # logs written while hidden, re-wrapped when shown
 
     # ---- layout
     def available(self):
@@ -1217,11 +1221,9 @@ class ProblemScreen(Screen):
         ids.append("tests")
         if self.meta.get("clarify"):
             ids.append("interviewer")
-        ids += ["run", "perf", "custom", "repl", "notes", "solution", "snapshots", "history"]
+        ids += ["qa", "run", "perf", "custom", "repl", "notes", "solution", "snapshots", "history"]
         if (self.pdir / "followups.md").exists():
             ids.append("followups")
-        if (self.pdir / "hints.md").exists():
-            ids.append("hints")
         if self.complete():
             ids.append("reference")
         if (self.pdir / "REVIEW.md").exists():
@@ -1323,8 +1325,13 @@ class ProblemScreen(Screen):
         if pid == "followups":
             return TabPane("Follow-ups", VerticalScroll(Markdown(self.followups_text(), id="followups-md")),
                            id="followups")
-        if pid == "hints":
-            return self.hints_pane()
+        if pid == "qa":
+            return TabPane("Q&A", Vertical(
+                RichLog(id="qa-log", wrap=True, markup=True, min_width=30),
+                Static(id="qa-status"),
+                Input(placeholder="Ask about the problem or your approach (h focuses, enter sends, esc leaves)",
+                      id="qa-input"),
+                id="qa-box"), id="qa")
         if pid == "reference":
             return self.reference_pane()
         if pid == "review":
@@ -1381,7 +1388,7 @@ class ProblemScreen(Screen):
         if self.query(f"#{name}-log"):
             log = self.query_one(f"#{name}-log", RichLog)
             if log.size.width:
-                log.write(item)
+                log.write(item, expand=name == "qa")
             elif name not in self.stale_logs:    # hidden tab: wrapping now would use a bogus width
                 self.stale_logs.add(name)
                 self.call_after_refresh(self.replay_logs, {name})
@@ -1447,7 +1454,7 @@ class ProblemScreen(Screen):
                 self.stale_logs.discard(name)
                 log.clear()
                 for it in items:
-                    log.write(it)
+                    log.write(it, expand=name == "qa")   # chat text fills the pane width
 
     def drag_boundary(self, split_path, index, frac):
         self.pane_tree = panes.set_boundary(self.pane_tree, split_path, index, frac)
@@ -1616,6 +1623,9 @@ class ProblemScreen(Screen):
             self.repl_run(None)
 
     def on_input_submitted(self, event):
+        if event.input.id == "qa-input":
+            self.on_input_submitted_qa(event)
+            return
         if event.input.id != "repl-input":
             return
         if self.repl_busy:
@@ -1793,8 +1803,8 @@ class ProblemScreen(Screen):
             bits.append(f"[b {OK}]✓ complete[/]")
         if rec:
             bits.append(f"[{DIM}]{rec['attempts']} runs[/]")
-            if rec.get("hints"):
-                bits.append(f"[{WARN}]{len(rec['hints'])}/{runner.MAX_HINTS} hints[/]")
+            if rec.get("qa"):
+                bits.append(f"[{DIM}]{len(rec['qa'])} Q&A[/]")
             if rec.get("redo"):
                 bits.append(f"[{C2}]attempt {rec['redo']}[/]")
         if (self.pdir / "THEORY.md").exists():
@@ -1827,9 +1837,6 @@ class ProblemScreen(Screen):
         if timer:
             line2 += "    " + timer
         self.query_one("#status", Static).update(sep.join(bits) + "\n" + line2)
-
-    def hints_pane(self):
-        return TabPane("Hints", VerticalScroll(Markdown(self.read("hints.md"), id="hints-md")), id="hints")
 
     def refresh_solution(self):
         p = self.pdir / "solution.py"
@@ -1936,7 +1943,7 @@ class ProblemScreen(Screen):
                 took = a.get("secs_to_full_pass")
                 took_s = f"{took / 3600:.1f} h" if took else "?"
                 lines.append(f"  attempt {a['attempt']}: solved in [{HI}]{took_s}[/] (wall clock)  ·  "
-                             f"{a.get('attempts', 0)} test runs  ·  {len(a.get('hints') or [])} hints")
+                             f"{a.get('attempts', 0)} test runs  ·  {len(a.get('qa') or [])} Q&A questions")
             lines.append(f"  attempt {rec.get('redo')}: in progress  ·  {rec.get('attempts', 0)} test runs so far")
             lines.append("")
         if not rec.get("runs"):
@@ -2225,7 +2232,7 @@ class ProblemScreen(Screen):
         if self.busy:
             self.notify("A run is already in progress.")
             return
-        if not hint.claude_available():
+        if not qa.available():
             self.notify("Reporting needs the `claude` command (Claude Code). Press D to check your setup.",
                         severity="error", timeout=6)
             return
@@ -2479,7 +2486,7 @@ class ProblemScreen(Screen):
         if pid:
             self.show_tab(pid)
 
-    # ---- rating, redo, hints, profiling, coverage
+    # ---- rating, redo, profiling, coverage
     def action_rate(self):
         def done(result):
             if result:
@@ -2509,49 +2516,65 @@ class ProblemScreen(Screen):
             self.app.push_screen(ProblemScreen(self.pdir))
             self.app.notify(f"Attempt {n} archived to attempts/attempt{n}/. Starting fresh from the starter code.")
         self.app.push_screen(ConfirmModal(
-            f"[b]Redo from scratch?[/]\n\nYour solution, snapshots, notes, interview, hints and review move to "
+            f"[b]Redo from scratch?[/]\n\nYour solution, snapshots, notes, interview, Q&A and review move to "
             f"[{C2}]attempts/attempt{n}/[/] and solution.py goes back to the starter code. Your stats keep the first "
             f"attempt; the new one is tracked separately so you can compare."), done)
 
-    def action_hint(self):
-        used = len((runner.problem_record(self.meta) or {}).get("hints") or [])
-        if used >= runner.MAX_HINTS:
-            self.notify(f"You've used all {runner.MAX_HINTS} hints for this problem.")
-            return
-        if not hint.claude_available():
-            self.notify("Hints need the `claude` command (Claude Code) on your PATH.", severity="error", timeout=6)
-            return
-        level = runner.current_level(self.meta)[0]
-        kind = {1: "a nudge (a question)", 2: "the key idea", 3: "an outline of the approach"}[used + 1]
+    # ---- Q&A chat
+    def qa_intro(self):
+        return (f"[{DIM}]Chat with Claude ({escape(qa.model())}) about the problem and your solution. It sees the "
+                f"unlocked levels and your current solution.py. It never writes code, pseudocode or diagrams; it "
+                f"won't confirm or deny whether an idea fits or whether your code is right, only nudge; questions "
+                f"about the statement itself (inputs, sizes, meanings) get straight answers. Saved to qa.md.[/]")
 
-        def done(yes):
-            if not yes:
-                return
-            fail = runner.format_failure(self.meta, *self.last_fail) if self.last_fail else ""
-            self.notify("Asking Claude for a hint...", timeout=4)
-            self.hint_worker(level, used + 1, fail)
-        self.app.push_screen(ConfirmModal(
-            f"[b]Hint {used + 1} of {runner.MAX_HINTS}[/] for level {level}: {kind}.\n\n"
-            f"Each hint lowers this problem's score by {pick_next.HINT_PENALTY:.1f}, which slows your "
-            f"difficulty ramp a little. No code, ever."), done)
+    def load_qa_log(self):
+        """Fill the Q&A log from qa.md (once per screen)."""
+        self.logs["qa"] = [self.qa_intro()]
+        for role, text in qa.load_turns(self.pdir):
+            self.logs["qa"].append(self.qa_line(role, text))
 
-    @work(thread=True, exclusive=True, group="hint")
-    def hint_worker(self, level, n, fail):
-        ok, text = hint.get_hint(self.pdir, self.meta, level, n, fail)
-        if ok:
-            runner.record_hint(self.meta, self.pdir, level, text)
-        self.app.call_from_thread(self.show_hint, ok, text)
+    def qa_line(self, role, text):
+        if role == "you":
+            return f"\n[b {C2}]You[/]  {escape(text)}"
+        return Group(Text.from_markup(f"\n[b {C1}]Claude[/]"), Markdown_(text))
 
-    def show_hint(self, ok, text):
-        if not ok:
-            self.app.push_screen(LogModal("Couldn't get a hint", [escape(text)]))
+    def action_focus_qa(self):
+        self.show_tab("qa", focus=False)
+        self.query_one("#qa-input", Input).focus()
+
+    def on_input_submitted_qa(self, event):
+        question = event.value.strip()
+        if not question:
             return
-        if self.query("#hints"):
-            self.query_one("#hints-md", Markdown).update(self.read("hints.md"))
-            self.show_tab("hints")
-        else:
-            self.relayout_then("hints")
-        self.update_status()
+        if self.qa_busy:
+            self.notify("Claude is still answering the last question.")
+            return
+        if not qa.available():
+            self.notify("Q&A needs the `claude` command (Claude Code) on your PATH.", severity="error", timeout=6)
+            return
+        event.input.value = ""
+        self.log_write("qa", self.qa_line("you", question))
+        self.qa_busy = True
+        self.query_one("#qa-status", Static).update(f"[{WARN}]Claude is thinking...[/]")
+        self.qa_worker(question)
+
+    @work(thread=True, exclusive=True, group="qa")
+    def qa_worker(self, question):
+        try:
+            ok, text = qa.ask(self.pdir, self.meta, question)
+        except Exception as e:  # noqa: BLE001
+            ok, text = False, repr(e)
+
+        def show():
+            self.qa_busy = False
+            if self.query("#qa-status"):
+                self.query_one("#qa-status", Static).update("")
+            if ok:
+                self.log_write("qa", self.qa_line("claude", text))
+            else:
+                self.log_write("qa", f"[{BAD}]Couldn't ask Claude:[/] {escape(text)}")
+            self.update_status()
+        self.app.call_from_thread(show)
 
     def action_profile(self):
         if self.busy:
@@ -2873,6 +2896,9 @@ class PracticeApp(App):
     #confirm-buttons { height: auto; margin-top: 1; }
     #confirm-buttons Button { margin: 0 2 0 0; }
     #coverage-summary { height: auto; padding: 0 0 1 0; }
+    #qa-box { height: 1fr; }
+    #qa-log { height: 1fr; border: round $primary; background: $background; }
+    #qa-status { height: auto; padding: 0 1; }
     #repl-box { height: 1fr; }
     #repl-log { height: 1fr; border: round $primary; background: $background; }
     #repl-line { height: auto; }
