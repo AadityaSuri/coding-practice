@@ -7,5 +7,11 @@
     "ts": 1791261538,
     "label": "per-user defaultdict subscription sum",
     "kind": "all passing"
+  },
+  "level1-3.py": {
+    "level": 1,
+    "ts": 1791261566,
+    "label": "",
+    "kind": "all passing"
   }
 }
