@@ -43,6 +43,7 @@ Problem screen:
 | `f` | rate the problem (difficulty, fun, comment); also asked automatically when you finish |
 | `R` | redo a solved problem from scratch: archives your work to `attempts/attemptN/`, resets `solution.py`; History compares attempts |
 | `d` | in Snapshots: toggle full code / diff against the previous snapshot |
+| `y` / `ctrl+c` (`cmd+c` where the terminal passes it through) | in Snapshots: copy the selected snapshot's code to the clipboard |
 | `b` | report a problem with the problem: describe it, and Claude Code (Opus 5.5) investigates in a sandbox copy. A validated fix to the spec/tests is applied (your solution and progress are untouched), "not a bug" comes with an explanation, and if it can't be fixed you can mark the problem bad instead. Logged in `REPAIRS.md` |
 | `D` | Doctor: checks git and GitHub access, auto-push, Claude Code login, VS Code, data files and the schedule, with a fix for anything broken (also on the home screen) |
 | `\|` | tmux-style split: the current pane splits side by side and the current tab moves into the new pane on the right (the level tabs move together). Any pane can be split again, in either direction, nesting as deep as you like |

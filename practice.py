@@ -274,6 +274,24 @@ def short(x, limit=120):
     return s if len(s) <= limit else s[:limit] + "…"
 
 
+def to_clipboard(app, text):
+    """Copy text to the system clipboard (pbcopy / clip / wl-copy / xclip), plus the terminal's
+    OSC 52 clipboard as a fallback. Returns True if a system tool took it."""
+    try:
+        app.copy_to_clipboard(text)
+    except Exception:  # noqa: BLE001
+        pass
+    for cmd in (["pbcopy"], ["clip"], ["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
+        if shutil.which(cmd[0]):
+            try:
+                subprocess.run(cmd, input=text, text=True, timeout=5, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return False
+
+
 def open_in_editor(path, line=None):
     """Open the repo folder + file in VS Code (so workspace settings apply), optionally at a line.
     Returns error text or None."""
@@ -1156,6 +1174,7 @@ class ProblemScreen(Screen):
         Binding("greater_than_sign", "resize(5)", "Grow the current pane", show=False),
         Binding("n", "next_example", "Load example (Custom tab)", show=False),
         Binding("d", "toggle_diff", "Snapshot diff (Snapshots tab)", show=False),
+        Binding("y,ctrl+c,super+c", "copy_snapshot", "Copy the selected snapshot (Snapshots tab)", show=False),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
         # priority so they keep working after clicking into a pane; skipped inside text inputs
@@ -2213,6 +2232,22 @@ class ProblemScreen(Screen):
         self.show_tab("custom")
         self.query_one("#custom-input", TextArea).focus()
         self.notify(f"Copied level {level} {label} #{idx + 1} into Custom. Shrink it, then ctrl+r.")
+
+    def action_copy_snapshot(self):
+        if self.active_pid() != "snapshots":
+            if self.get_selected_text():            # elsewhere ctrl+c keeps copying selected text
+                self.action_copy_text()
+            return
+        snaps = self.snapshots()
+        idx = self.snap_selected
+        if not snaps or idx is None or idx >= len(snaps):
+            self.notify("No snapshot selected.")
+            return
+        snap = snaps[idx]
+        to_clipboard(self.app, snap["path"].read_text())
+        title = f"Level {snap['level']}" + (f" v{snap['version']}" if snap["version"] > 1 else "") + \
+            (f": {snap['label']}" if snap["label"] else "")
+        self.notify(f"Copied {title} to the clipboard.", timeout=3)
 
     def action_toggle_diff(self):
         if self.active_pid() != "snapshots":
