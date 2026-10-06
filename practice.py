@@ -1156,7 +1156,6 @@ class ProblemScreen(Screen):
         Binding("greater_than_sign", "resize(5)", "Grow the current pane", show=False),
         Binding("n", "next_example", "Load example (Custom tab)", show=False),
         Binding("d", "toggle_diff", "Snapshot diff (Snapshots tab)", show=False),
-        Binding("S", "save_snapshot", "Save another snapshot version"),
         Binding("left_square_bracket", "tab(-1)", "Prev tab", show=False),
         Binding("right_square_bracket", "tab(1)", "Next tab", show=False),
         # priority so they keep working after clicking into a pane; skipped inside text inputs
@@ -1178,7 +1177,7 @@ class ProblemScreen(Screen):
         ("pane", [("split_v", "split right"), ("split_h", "split down"), ("next_pane", "next"),
                   ("move_tab", "move tab"), ("close_pane", "close"), ("join", "join all"), ("maximize", "zoom")]),
         ("", [("edit", "edit"), ("notes", "notes"), ("timer", "timer"), ("push", "push"), ("rate", "rate"),
-              ("redo", "redo"), ("save_snapshot", "snapshot"), ("report", "report"), ("app.doctor", "doctor"), ("help", "keys")]),
+              ("redo", "redo"), ("report", "report"), ("app.doctor", "doctor"), ("help", "keys")]),
     ]
 
     def __init__(self, pdir):
@@ -1211,6 +1210,8 @@ class ProblemScreen(Screen):
         self.repl_more = False
         self.repl_busy = False
         self.qa_busy = False
+        self.titles_tried = set()   # snapshot names already sent for a title this session
+        self.titling = self.titling_again = False
         self.stale_logs = set()
         self.load_qa_log()    # logs written while hidden, re-wrapped when shown
 
@@ -1734,6 +1735,7 @@ class ProblemScreen(Screen):
         self.populate()
         self.show_tab(f"level-{min(cur, self.unlocked())}", focus=False)
         self.set_interval(1, self.tick)
+        self.title_snapshots()                     # backfill titles for older snapshots
         if (self.pdir / "THEORY.md").exists() and runner.current_level(self.meta)[1] <= self.meta.get("prefilled_levels", 0):
             self.notify("This problem has a THEORY.md. Read the Theory tab first.", timeout=6)
 
@@ -1882,8 +1884,13 @@ class ProblemScreen(Screen):
         for snap in snaps:
             when = datetime.datetime.fromtimestamp(snap["ts"]).strftime("%b %d %H:%M") if snap["ts"] else ""
             ver = f" v{snap['version']}" if snap["level"] in multi else ""
-            label = f"  {escape(snap['label'])}" if snap["label"] else ""
-            ol.add_option(f"Level {snap['level']}{ver}{label}  [{DIM}]{when}[/]")
+            if snap["label"]:
+                label = f": {escape(snap['label'])}"
+            elif snap["name"] not in self.titles_tried and qa.available():
+                label = f" [{DIM}](titling...)[/]"
+            else:
+                label = ""
+            ol.add_option(f"[b]Level {snap['level']}{ver}[/]{label}\n  [{DIM}]{when}[/]")
         if snaps:
             idx = len(snaps) - 1
             self.snap_selected = idx
@@ -1895,8 +1902,8 @@ class ProblemScreen(Screen):
         else:
             self.query_one("#snap-code", Static).update(
                 f"[{DIM}]No snapshots yet. Each time you pass a level for the first time, your solution.py is "
-                f"saved here, so you can see how the design changed level by level. S saves another version "
-                f"(say, a second approach to the same level).[/]")
+                f"saved here, and again whenever t passes everything with changed code, so you can see how the "
+                f"design changed level by level. Claude gives each one a short title.[/]")
 
     def show_snapshot(self, idx):
         snaps = self.snapshots()
@@ -2214,38 +2221,37 @@ class ProblemScreen(Screen):
         self.show_snapshot(self.snap_selected)
         self.notify("Snapshot view: diff vs the previous snapshot" if self.snap_diff else "Snapshot view: full code")
 
-    def action_save_snapshot(self):
-        if self.busy:
-            self.notify("A run is already in progress.")
+    def title_snapshots(self):
+        """Give untitled snapshots a short Claude-written title ("Level N: <description>"), in the background."""
+        if self.titling:
+            self.titling_again = True             # picked up when the current pass finishes
             return
+        self.titling = True
+        self.title_worker()
 
-        def got(label):
-            if label is None:
-                return
-            self.busy = True
-            self.notify("Checking which levels this solution passes (not logged)...", timeout=4)
-            self.snapshot_worker(label)
-        self.app.push_screen(InputModal(
-            "Save solution.py as another snapshot. It's checked first and filed under the highest level it passes. "
-            "Optional label (e.g. 'heap version'); enter to save, esc to cancel.", "label (optional)",
-            allow_empty=True), got)
-
-    @work(thread=True, exclusive=True, group="tests")
-    def snapshot_worker(self, label):
+    @work(thread=True, group="titles")
+    def title_worker(self):
         try:
-            name, msg = runner.snapshot_current(self.meta, self.pdir, label)
+            while True:
+                self.titling_again = False
+                if not qa.available():
+                    return
+                snaps = runner.list_snapshots(self.pdir, self.meta)
+                for i, snap in enumerate(snaps):
+                    if snap["label"] or snap["name"] in self.titles_tried:
+                        continue
+                    prev = snaps[i - 1]["path"].read_text() if i > 0 else None
+                    title = qa.snapshot_title(snap["level"], snap["path"].read_text(), prev, self.meta["title"])
+                    self.titles_tried.add(snap["name"])
+                    if title:
+                        runner.set_snapshot_label(self.meta, self.pdir, snap["name"], title)
+                    self.app.call_from_thread(self.refresh_snapshots)
+                if not self.titling_again:
+                    return
         except Exception as e:  # noqa: BLE001
-            name, msg = None, repr(e)
-
-        def done():
-            self.busy = False
-            if name:
-                self.refresh_snapshots()
-                self.show_tab("snapshots")
-                self.notify(f"Snapshot {msg}.")
-            else:
-                self.notify(f"Not saved: {msg}.", severity="warning", timeout=6)
-        self.app.call_from_thread(done)
+            self.app.call_from_thread(self.notify, f"couldn't title snapshots: {e!r}", severity="warning")
+        finally:
+            self.titling = False
 
     def action_push(self):
         self.app.git_push()
@@ -2500,6 +2506,7 @@ class ProblemScreen(Screen):
         self.update_status()
         self.refresh_history()
         self.refresh_snapshots()
+        self.title_snapshots()
         new = []
         if self.complete() and not self.query("#reference"):
             new.append("Problem complete: the Reference tab is now available.")
@@ -2922,7 +2929,7 @@ class PracticeApp(App):
     #snap-list { width: 36; border: round $secondary; }
     #snap-view { border: round $primary; }
     #snap-box.-narrow { layout: vertical; }
-    #snap-box.-narrow #snap-list { width: 100%; height: auto; max-height: 7; }
+    #snap-box.-narrow #snap-list { width: 100%; height: auto; max-height: 9; }
     #history-table { height: auto; max-height: 30; }
     #timed-summary { height: auto; padding: 1 0; }
     #modal { width: 90; height: auto; max-height: 80%; padding: 1 2; background: $panel; border: thick $primary; }

@@ -172,12 +172,12 @@ def build_context(pdir, meta, level, question):
     return "\n\n".join(parts)
 
 
-def _claude(instruction, context):
+def _claude(instruction, context, model_name=None):
     if not available():
         return False, ("The `claude` command (Claude Code) isn't on your PATH. Install it and log in "
                        "(`claude auth login`), then try again.")
     try:
-        p = subprocess.run(["claude", "-p", "--model", model(), "--tools", "", "--no-session-persistence",
+        p = subprocess.run(["claude", "-p", "--model", model_name or model(), "--tools", "", "--no-session-persistence",
                             instruction], input=context, capture_output=True, text=True, timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return False, f"`claude` didn't answer within {TIMEOUT_S}s."
@@ -223,6 +223,34 @@ def ask(pdir, meta, question, level=None):
     runner._save_progress(data)
     runner._autosync(meta)
     return True, answer
+
+
+# --------------------------------------------------------------------------
+# snapshot titles
+# --------------------------------------------------------------------------
+TITLE_PROMPT = """Below is one snapshot of a candidate's solution.py for a coding problem (and, if there is one, \
+the snapshot before it). Reply with ONLY a very short title for this snapshot: 2 to 5 lowercase words naming the \
+approach it uses (its main data structures or technique), e.g. "per-user dict, day sweep" or "sorted changes, \
+integer rounding". If the approach differs from the previous snapshot, name the new approach. Never say \
+"unchanged" or describe trivial edits. No code, no quotes, no trailing period, nothing else."""
+
+
+def snapshot_title(level, code, prev_code=None, title=""):
+    """A 2-6 word description of a snapshot, from Claude (snapshot_model, default Sonnet 5.5). None on failure."""
+    try:
+        name = json.loads(SETTINGS.read_text()).get("snapshot_model") or DEFAULT_MODEL
+    except (OSError, ValueError):
+        name = DEFAULT_MODEL
+    ctx = f"Problem: {title}, level {level}.\n\n## This snapshot\n{code}\n"
+    if prev_code is not None:
+        ctx += f"\n## Previous snapshot\n{prev_code}\n"
+    ok, text = _claude(TITLE_PROMPT, ctx, name)
+    if not ok:
+        return None
+    line = next((ln for ln in text.splitlines() if ln.strip()), "")
+    line = line.strip().strip("\"'`*").rstrip(".").strip()
+    line = re.sub(r"^(?:level\s*\d+\s*[:\-]\s*|title\s*:\s*)", "", line, flags=re.I)
+    return line[:48] or None
 
 
 def main():
