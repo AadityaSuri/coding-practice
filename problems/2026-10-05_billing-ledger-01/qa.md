@@ -24,3 +24,13 @@ Once you can answer those, you can judge whether extending your approach is feas
 Once you can say that in your own words, compare it to what you've already built. Which parts of your current code match what you just did by hand, and which parts feel unnecessary or unclear?
 
 Also, which piece is the most confusing right now: the data you're storing, the order you process things in, or the proration math?
+
+**You** (level 2, Oct 07 02:52): what about now
+
+**Claude**: I can't tell you whether it's right, but you can find out yourself. Run Example 1 in the Custom tab or the REPL and compare the output to the expected `{"alice": 5000}`.
+
+- What does your function return, and where does it differ from 5000?
+- If it differs, at which step of your hand trace from Example 1 does your code stop matching what you did on paper?
+- Once Example 1 works, try Example 3. What does the rounding at each segment boundary tell you about when you can add things up?
+
+Tell me what you see and what you expected, and we can narrow down where to look.
