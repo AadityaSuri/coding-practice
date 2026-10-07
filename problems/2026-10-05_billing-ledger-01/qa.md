@@ -12,3 +12,15 @@ It may also help to trace Example 2 by hand against your structure:
 - How would it handle a change that arrives out of order?
 
 Once you can answer those, you can judge whether extending your approach is feasible or whether the guarantee is pointing you toward something else. What order do you think the problem wants you to process each user's changes in, and why?
+
+**You** (level 2, Oct 07 02:37): im getting confused about my current solution
+
+**Claude**: That's normal at this point, so let's shrink it. Try working Example 1 by hand on paper, using only the problem statement and ignoring your code for now.
+
+- For that one user, what do you know at the very start of the month?
+- What happens to that knowledge when the day 10 change arrives?
+- How many days did each subscription last, and what does each one cost?
+
+Once you can say that in your own words, compare it to what you've already built. Which parts of your current code match what you just did by hand, and which parts feel unnecessary or unclear?
+
+Also, which piece is the most confusing right now: the data you're storing, the order you process things in, or the proration math?
