@@ -1,0 +1,8 @@
+{"points": [
+ {"id": "c1", "level": 1, "topic": "order of requests arriving at the same step",
+  "answer": "Requests with the same arrival step join the waiting queue in the order their ARRIVE lines appear in the log (line position), not by request id. So the queue is ordered by (arrival step, line position). Malformed and comment lines don't matter for this; only the relative order of the well-formed arrival lines does."},
+ {"id": "c2", "level": 3, "topic": "when a cancel takes effect within its step",
+  "answer": "A CANCEL at step s takes effect at the very start of step s: right after step s's arrivals have joined the queue and before any decode, prefill or admission work. The cancelled request does nothing in step s (no token, no prefill), so a request that would have produced its last token at step s is cancelled with finish -1, and a waiting request cancelled at s is never admitted at s. Its batch slot and its share of the budget are available to other requests (including new admissions) in that same step s."},
+ {"id": "c3", "level": 3, "topic": "cancel for a request that already finished",
+  "answer": "A CANCEL for a request that already finished (its finish step is earlier than the cancel step) is ignored: the request keeps its normal [first_token_step, finish_step]. A cancel never changes a finished request's result."}
+]}

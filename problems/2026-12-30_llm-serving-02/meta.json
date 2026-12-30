@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30_llm-serving-02",
+  "title": "Continuous-Batching Step Scheduler",
+  "theme": "llm-serving",
+  "tier": 2,
+  "levels": 3,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": true,
+  "clarify": true,
+  "mode": "function",
+  "entry": "schedule",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 50000,
+  "complexity": {
+    "1": "O(n log n + S·B) for n log lines, S busy steps, batch size B",
+    "2": "O(n log n + S·B) for n log lines, S busy steps, batch size B",
+    "3": "O(n log n + S·B) for n log lines, S busy steps, batch size B"
+  },
+  "compare": "exact",
+  "summary": "Deterministic simulator for an LLM engine's continuous-batching scheduler: replays a messy gateway log under a batch cap, a per-step token budget with chunked prefill, priorities and client cancellations, reporting first-token and finish steps.",
+  "skills": ["heaps", "simulation", "parsing"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
