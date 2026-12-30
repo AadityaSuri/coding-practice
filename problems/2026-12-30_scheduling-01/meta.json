@@ -1,0 +1,27 @@
+{
+  "id": "2026-12-30_scheduling-01",
+  "title": "Gradient Bucket Planner",
+  "theme": "scheduling",
+  "tier": 3,
+  "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": true,
+  "clarify": true,
+  "mode": "function",
+  "entry": "plan_step",
+  "efficiency_level": 3,
+  "time_limit_s": 4,
+  "profile_max_n": 40000,
+  "complexity": {
+    "1": "O(L + Σ output) per BUCKETS query, for L layers",
+    "2": "O(L) per query, for L layers",
+    "3": "O(L + C·K·log L) for C candidate caps that each form K buckets",
+    "4": "O(L + C·K·log L) for C candidate caps that each form K buckets"
+  },
+  "compare": "exact",
+  "summary": "Planner for one data-parallel training step: packs gradients into buckets from a layer profile, predicts the overlapped backward and all-reduce timeline on a shared comm stream, sweeps candidate bucket caps at scale, and models two-stage hierarchical all-reduce.",
+  "skills": ["simulation", "prefix-sums", "binary-search", "parsing"],
+  "created": "2026-12-30",
+  "variant_of": null
+}

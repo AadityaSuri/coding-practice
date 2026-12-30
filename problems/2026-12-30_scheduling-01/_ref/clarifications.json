@@ -1,0 +1,8 @@
+{"points": [
+ {"id": "c1", "level": 1, "topic": "layers with param_bytes = 0",
+  "answer": "A layer with param_bytes = 0 (activations, dropout, pooling) has no gradient, so it never belongs to any bucket and never appears in a BUCKETS result. It is skipped entirely when forming buckets: it does not close the current bucket or open a new one, and a bucket is never empty. Its backward time still counts toward the ready times of the layers before it and toward the end of backward (level 2). If every layer has 0 bytes there are no buckets: BUCKETS returns [] and TIMELINE returns []."},
+ {"id": "c2", "level": 1, "topic": "bucket exactly at the cap",
+  "answer": "A bucket may hold exactly cap bytes. A gradient joins the current bucket when current_bytes + its_bytes ≤ cap; the bucket is closed only when adding it would make the total strictly greater than cap. Example: with cap 20 and gradients of 10 and 10 bytes, both go in one bucket of 20 bytes."},
+ {"id": "c3", "level": 3, "topic": "ties between candidate caps in BEST",
+  "answer": "If several candidate caps give the same (earliest) step end time, BEST returns the numerically smallest of those caps, regardless of where they appear in the query. Duplicate caps in the list are harmless and don't change the result."}
+]}
