@@ -1,0 +1,25 @@
+{
+  "id": "2026-12-30_llm-serving-01",
+  "title": "KV-Cache Memory Planner",
+  "theme": "llm-serving",
+  "tier": 1,
+  "levels": 3,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": false,
+  "mode": "function",
+  "entry": "plan_memory",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 50000,
+  "complexity": {
+    "1": "O(m + g + n + q) for m models, g GPUs, n requests and q queries",
+    "2": "O(m + g + n + q), same as level 1",
+    "3": "O(m + g + n + q log n) for n requests and q queries"
+  },
+  "compare": "exact",
+  "summary": "Capacity planner for an LLM inference fleet: KV-cache bytes per request from model configs, paged block pools with reserved headroom on each GPU, and queue-order admission questions at fleet scale.",
+  "skills": ["parsing", "hash-maps", "prefix-sums", "binary-search"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
