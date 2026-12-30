@@ -1,0 +1,25 @@
+{
+  "id": "2026-12-30_health-wellness-01",
+  "title": "Step Challenge Sync Report",
+  "theme": "health-wellness",
+  "tier": 1,
+  "levels": 3,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": false,
+  "mode": "function",
+  "entry": "step_report",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 50000,
+  "complexity": {
+    "1": "O(n + q) for n readings and q queries",
+    "2": "O(n log n + q) for n readings and q queries",
+    "3": "O(n log n + q log n) for n readings and q queries"
+  },
+  "compare": "exact",
+  "summary": "Batch report over unordered fitness-band uploads for a workplace step challenge: per-user totals and best days, goal streaks, and daily leaderboard places.",
+  "skills": ["parsing", "hash-maps", "sorting", "binary-search"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
