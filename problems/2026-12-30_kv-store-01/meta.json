@@ -1,0 +1,25 @@
+{
+  "id": "2026-12-30_kv-store-01",
+  "title": "WAL Crash Recovery",
+  "theme": "kv-store",
+  "tier": 1,
+  "levels": 3,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": false,
+  "mode": "function",
+  "entry": "recover",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 50000,
+  "complexity": {
+    "1": "O(n) for n log records",
+    "2": "O(n) for n log records",
+    "3": "O(n + q log n) for n log records and q queries"
+  },
+  "compare": "exact",
+  "summary": "Rebuild a small key-value store after a crash from its write-ahead log of interleaved transactions, then from fuzzy checkpoints in a truncated log, then answer point-in-time reads against the log.",
+  "skills": ["parsing", "hash-maps", "state-machines", "binary-search"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
