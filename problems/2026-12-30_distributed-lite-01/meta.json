@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30_distributed-lite-01",
+  "title": "Blob Cache Shard Router",
+  "theme": "distributed-lite",
+  "tier": 2,
+  "levels": 4,
+  "format": "bug-squash",
+  "prefilled_levels": 0,
+  "theory": false,
+  "mode": "function",
+  "entry": "route",
+  "efficiency_level": 4,
+  "time_limit_s": 3,
+  "profile_max_n": 100000,
+  "complexity": {
+    "1": "O(log V) per lookup, V = live virtual nodes",
+    "2": "O(log V) per lookup, V = live virtual nodes",
+    "3": "O(log V + walk length) per replica lookup",
+    "4": "O(c log V) overall for c commands, plus O(V + T) per membership change"
+  },
+  "compare": "exact",
+  "summary": "Fix the consistent-hashing shard router of a blob cache tier: weighted virtual nodes, owner and replica-set lookups, and counts of tracked keys that move on membership changes.",
+  "skills": ["binary-search", "consistent-hashing", "parsing", "sorting"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
