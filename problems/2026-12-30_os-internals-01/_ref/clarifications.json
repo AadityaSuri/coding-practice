@@ -1,0 +1,8 @@
+{"points": [
+  {"id": "c1", "level": 3, "topic": "write misses (allocate or not)",
+   "answer": "It depends on the write policy. write=back is write-allocate: a write miss counts as a miss, fills the line exactly like a read miss (1 mem_read, evicting the LRU line if the set is full, with the usual dirty write-back), and the new line is dirty and most recently used. write=through is no-write-allocate: a write miss counts as a miss and costs 1 mem_write, and nothing in the cache changes: no fill, no mem_read, no eviction, the LRU order is untouched. With no write= field (levels 1-2), writes behave exactly like reads."},
+  {"id": "c2", "level": 3, "topic": "dirty lines at the end of the trace",
+   "answer": "When the trace ends the cache is flushed: in write=back mode every line that is still dirty adds 1 to mem_writes. These flushes are not counted as evictions. (Write-through lines are never dirty, so nothing happens there.)"},
+  {"id": "c3", "level": 3, "topic": "accesses that cross a line boundary",
+   "answer": "An access whose bytes [addr, addr + size) cover two lines is handled as two separate one-line accesses of the same kind (R or W): first the lower-address line, then the higher one. Each counts as its own hit or miss, with its own fill, eviction and memory traffic, so one such trace line adds 2 to hits + misses. A write-through write therefore costs one mem_write per line touched. The order matters when both lines map to the same set."}
+]}
