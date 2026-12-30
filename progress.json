@@ -27,6 +27,10 @@
         {
           "level": 1,
           "ts": 1798634270
+        },
+        {
+          "level": 1,
+          "ts": 1798634300
         }
       ],
       "secs_to_full_pass": null,

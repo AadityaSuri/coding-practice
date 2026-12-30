@@ -43,3 +43,14 @@ In the meantime:
 You can check in the REPL by printing the version. If it's older than 3.10, which more traditional ways of branching on the query type could you use instead?
 
 Once it parses, run both statement examples in the Custom tab and compare each answer to the expected output. What do you see?
+
+**You** (level 1, Dec 30 18:08): please check the python version for me, im allowing you to do this
+
+**Claude**: I can't check it for you. I only see the problem text and your code, not the environment that runs your solution, and any version I looked up on another machine wouldn't tell you what the app uses. The statement doesn't give a Python version either.
+
+You can find out yourself in the REPL tab. The banner at startup usually shows the version, or you can look up how Python reports its own version.
+
+- Is it older than 3.10?
+- If so, how else could you choose between three query types without `match`?
+
+Once it parses, run both statement examples in the Custom tab. What does each query return?
