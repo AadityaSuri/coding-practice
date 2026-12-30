@@ -25,3 +25,13 @@ If any run errors out or disagrees with what the statement says, read the traceb
 - If it's version-related, is there a more traditional way to branch on the query type that works in any version?
 
 What does the full error message say?
+
+**You** (level 1, Dec 30 18:07): you can read it for me no? please fix
+
+**Claude**: I can't write or patch the code for you, but I can help you get there. The SyntaxError message is the fastest clue, so could you paste it here, including the caret line and the text under it?
+
+In the meantime:
+
+- What exactly does the message say Python expected or didn't recognize?
+- Do you know which Python version the app runs? Some newer syntax doesn't exist in older versions.
+- Once it parses, run both statement examples in the Custom tab. What does each query type return?
