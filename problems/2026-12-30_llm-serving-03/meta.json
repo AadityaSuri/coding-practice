@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30_llm-serving-03",
+  "title": "Paged KV-Cache Block Manager",
+  "theme": "llm-serving",
+  "tier": 3,
+  "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": true,
+  "mode": "class",
+  "entry": "BlockManager",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 100000,
+  "complexity": {
+    "1": "O(b) per operation for the b blocks it touches",
+    "2": "O(b) per operation for the b blocks it touches (fork: O(table length))",
+    "3": "O(b · block_size) per operation for the b blocks it touches, independent of pool size and prefix length",
+    "4": "O(b · block_size) per operation for the b blocks it touches, independent of pool size and prefix length"
+  },
+  "compare": "exact",
+  "summary": "The physical-block allocator behind an inference engine's paged KV cache: per-sequence block tables over a fixed pool, forked beams that share blocks, a content-addressed prefix cache over idle blocks, and speculative-decoding rollbacks.",
+  "skills": ["hash-maps", "linked-lists", "lru-lfu-structures"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
