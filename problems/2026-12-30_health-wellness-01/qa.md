@@ -15,3 +15,13 @@ Then try a few categories of input and ask yourself what you'd expect for each:
 - Every query type, not just one.
 
 If any run errors out or disagrees with what the statement says, read the traceback or output closely. It will usually tell you where to look. What do you find?
+
+**You** (level 1, Dec 30 18:06): im getting a syntaxerror for line 37?
+
+**Claude**: A SyntaxError means Python couldn't even parse the file, so nothing ran yet. Look at the exact line the error points to and read the message under it.
+
+- What statement or keyword is on that line?
+- Which Python version is the app running your code with, and was that construct available in it?
+- If it's version-related, is there a more traditional way to branch on the query type that works in any version?
+
+What does the full error message say?
