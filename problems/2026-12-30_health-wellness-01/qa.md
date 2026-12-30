@@ -71,3 +71,11 @@ Also, a SyntaxError on line 37 may not be about the version. Reread that line an
 The REPL tab is the quickest route. Open it and look at the first line it prints, which usually shows the Python version. If there's no banner, a quick search for "how to print the Python version" will show you the standard way.
 
 Once you have the version, tell me what it says. If it's below 3.10, what other ways could you choose between three query types?
+
+**You** (level 1, Dec 30 18:09): tell me what command to run on REPL to check the python version
+
+**Claude**: I can't give you the exact command, because anything you'd type is code. A search for "how to check Python version from inside a script" will show you the standard way in a few seconds, and it's the same idea for any environment. The REPL's first line on startup may also already show it.
+
+You can also sidestep the question. If you branch on the query type another way and the SyntaxError disappears, the version was the cause. Which other ways of choosing between three options do you know?
+
+Once it parses, run both statement examples in the Custom tab. What do you get?
