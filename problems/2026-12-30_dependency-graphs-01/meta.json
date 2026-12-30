@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30_dependency-graphs-01",
+  "title": "Durable Agent Workflow Orchestrator",
+  "theme": "dependency-graphs",
+  "tier": 3,
+  "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": true,
+  "mode": "function",
+  "entry": "orchestrate",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 50000,
+  "complexity": {
+    "1": "O((n + e) log n) for n steps and e dependency edges",
+    "2": "O((n·a + e) log n) for n steps, e edges, at most a attempts per step",
+    "3": "O((n·a + e + h) log n) for n steps, e edges, h history events",
+    "4": "O((n·a + e + h) log n), same as level 3 with one ready queue per pool"
+  },
+  "compare": "exact",
+  "summary": "Orchestrator core of a durable execution runtime for AI-agent workflows: schedules a step DAG on worker pools, retries failed activities with capped backoff, and resumes after a crash by replaying a recorded event history.",
+  "skills": ["topological-sort", "heaps", "state-machines", "parsing"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
