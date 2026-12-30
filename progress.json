@@ -1,4 +1,26 @@
 {
-  "problems": {},
+  "problems": {
+    "2026-12-30_health-wellness-01": {
+      "attempts": 0,
+      "bad": false,
+      "first_run_ts": 1798634163,
+      "format": "build",
+      "id": "2026-12-30_health-wellness-01",
+      "last_ts": 1798634163,
+      "level_pass_ts": {},
+      "levels_passed": 0,
+      "levels_total": 3,
+      "prefilled": 0,
+      "qa": [
+        {
+          "level": 1,
+          "ts": 1798634163
+        }
+      ],
+      "secs_to_full_pass": null,
+      "theme": "health-wellness",
+      "tier": 1
+    }
+  },
   "version": 2
 }
