@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30_concurrency-sim-01",
+  "title": "GPU Stream Timeline Simulator",
+  "theme": "concurrency-sim",
+  "tier": 3,
+  "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": true,
+  "mode": "function",
+  "entry": "simulate",
+  "efficiency_level": 3,
+  "time_limit_s": 3,
+  "profile_max_n": 50000,
+  "complexity": {
+    "1": "O(n) for n trace lines",
+    "2": "O(n log n) for n trace lines",
+    "3": "O(n log n) for n trace lines",
+    "4": "O(n log n) for n trace lines, with O(1) amortized implicit dependencies per call"
+  },
+  "compare": "exact",
+  "summary": "Deterministic replay of a host-side CUDA API trace onto a GPU with one compute engine and two copy engines: per-op start/end times, engine busy time and host time, with events, host syncs and the legacy default stream's implicit barriers.",
+  "skills": ["event-queue", "heaps", "simulation", "parsing"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
