@@ -35,3 +35,11 @@ In the meantime:
 - What exactly does the message say Python expected or didn't recognize?
 - Do you know which Python version the app runs? Some newer syntax doesn't exist in older versions.
 - Once it parses, run both statement examples in the Custom tab. What does each query type return?
+
+**You** (level 1, Dec 30 18:07): im using a match case statement in python? is this related to a python version runnig the code
+
+**Claude**: Yes, it can be. `match` statements only exist in Python 3.10 and newer, so an older interpreter would raise a SyntaxError on one. The problem statement doesn't say which Python version the app runs, so I can't confirm that.
+
+You can check in the REPL by printing the version. If it's older than 3.10, which more traditional ways of branching on the query type could you use instead?
+
+Once it parses, run both statement examples in the Custom tab and compare each answer to the expected output. What do you see?
