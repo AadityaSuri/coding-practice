@@ -54,3 +54,12 @@ You can find out yourself in the REPL tab. The banner at startup usually shows t
 - If so, how else could you choose between three query types without `match`?
 
 Once it parses, run both statement examples in the Custom tab. What does each query return?
+
+**You** (level 1, Dec 30 18:08): what do i type in REPL
+
+**Claude**: I can't hand you something to type, since that would be code. There are two ways to find out yourself:
+
+- When the REPL starts, it usually prints a banner with the Python version on the first line. What does yours say?
+- If there's no banner, search for how Python reports its own version. The standard library's system-specific module has the answer.
+
+Also, a SyntaxError on line 37 may not be about the version. Reread that line and the one just above it in your code, especially how the query string is being split. Does anything look off about what you're splitting on?
