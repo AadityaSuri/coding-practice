@@ -1,0 +1,26 @@
+{
+  "id": "2026-12-30_distributed-lite-02",
+  "title": "Raft Log Replay",
+  "theme": "distributed-lite",
+  "tier": 3,
+  "levels": 4,
+  "format": "build",
+  "prefilled_levels": 0,
+  "theory": true,
+  "mode": "function",
+  "entry": "replay",
+  "efficiency_level": 3,
+  "time_limit_s": 2,
+  "profile_max_n": 40000,
+  "complexity": {
+    "1": "O(n + E) for n trace lines carrying E entries in total",
+    "2": "O(n + E) for n trace lines carrying E entries in total",
+    "3": "O(n · r · log R) for n lines, r runs per line, R runs in the log; independent of entry counts",
+    "4": "O(n · r · log R) amortized, as in level 3"
+  },
+  "compare": "exact",
+  "summary": "Replay a captured message trace against one node's replicated-log module in a Raft-style consensus group: follower-side AppendEntries handling, then the leader's commit and retry bookkeeping, then log compaction and snapshot installs.",
+  "skills": ["state-machines", "binary-search", "consensus"],
+  "created": "2026-12-30",
+  "variant_of": null
+}
